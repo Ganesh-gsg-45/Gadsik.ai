@@ -39,6 +39,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [backendHealthy, setBackendHealthy] = useState<boolean>(false);
 
+  // Must be defined before the ref that uses it
+  type ReturnJSInterval = ReturnType<typeof setInterval>;
+
   // Synchronization refs to eliminate race conditions & leaks
   const activeConversationIdRef = useRef<string | null>(null);
   activeConversationIdRef.current = currentConversationId;
@@ -106,7 +109,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setMessages(fetchedMessages);
       setDocuments(fetchedDocs);
-      const readyDoc = fetchedDocs.find((d) => d.status === 'ready') || fetchedDocs[0] || null;
+      // Prefer an already-ready document; fall back to processing so the chip
+      // still shows while the pipeline finishes.
+      const readyDoc =
+        fetchedDocs.find((d) => d.status === 'ready') ||
+        fetchedDocs.find((d) => d.status === 'processing') ||
+        fetchedDocs[0] ||
+        null;
       setActiveDocument(readyDoc);
     } catch (err) {
       if (selectRequestIdRef.current === requestId) {
@@ -146,8 +155,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw err;
     }
   };
-
-  type ReturnJSInterval = ReturnType<typeof setInterval>;
 
   const pollDocumentStatus = async (documentId: string) => {
     if (!token) return;
@@ -227,8 +234,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const newConv = await api.createConversation(token, title);
         convId = newConv.id;
         setCurrentConversationId(convId);
+        // Also update the ref immediately so the guard below sees the correct id
+        activeConversationIdRef.current = convId;
         setConversations((prev) => [newConv, ...prev]);
       }
+
+      // Snapshot the conversation we are sending to — used to guard stale updates
+      const sentToConvId = convId;
 
       // Optimistic user message
       const optimisticMsg: Message = {
@@ -248,8 +260,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeDocument?.id || null
       );
 
-      // Only update messages if user is still viewing the same conversation
-      if (activeConversationIdRef.current === convId) {
+      // Only update messages if user is still viewing the same conversation.
+      // Use sentToConvId (captured before await) instead of the ref so that
+      // a new-chat flow where the ref was just set still passes this check.
+      if (activeConversationIdRef.current === sentToConvId) {
         setMessages((prev) => {
           const filtered = prev.filter((m) => m.id !== optimisticMsg.id);
           return [...filtered, optimisticMsg, assistantMsg];

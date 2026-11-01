@@ -3,6 +3,7 @@ from ..config import settings
 
 _client = None
 
+
 def get_chroma_client() -> chromadb.PersistentClient:
     global _client
     if _client is None:
@@ -11,37 +12,45 @@ def get_chroma_client() -> chromadb.PersistentClient:
 
 
 def get_or_create_collection(collection_name: str):
+   
     client = get_chroma_client()
-    return client.get_or_create_collection(name=collection_name)
+    return client.get_or_create_collection(
+        name=collection_name,
+        metadata={"hnsw:space": "cosine"},
+    )
 
 
-def store_chunks(collection_name: str, chunks: list[dict], embeddings: list[list[float]]):
-    """
-    Stores chunks + their embeddings in a Chroma collection.
-    """
+def store_chunks(
+    collection_name: str,
+    chunks: list[dict],
+    embeddings: list[list[float]],
+) -> int:
+  
     collection = get_or_create_collection(collection_name)
 
     ids = [str(chunk["chunk_id"]) for chunk in chunks]
     texts = [chunk["text"] for chunk in chunks]
     metadatas = [
-        {"page_number": chunk["page_number"], "document_id": collection_name}
-        for chunk in chunks
+        {
+            "page_number": chunk["page_number"],
+            "chunk_index": chunk.get("chunk_index", i),
+            "document_id": collection_name,
+        }
+        for i, chunk in enumerate(chunks)
     ]
 
-    collection.add(
+    collection.upsert(
         ids=ids,
         embeddings=embeddings,
         documents=texts,
-        metadatas=metadatas
+        metadatas=metadatas,
     )
 
     return collection.count()
 
 
 def delete_collection(collection_name: str) -> bool:
-    """
-    Deletes a Chroma collection by name. Silently succeeds if it does not exist.
-    """
+  
     client = get_chroma_client()
     try:
         client.delete_collection(name=collection_name)
@@ -50,31 +59,56 @@ def delete_collection(collection_name: str) -> bool:
         return False
 
 
-def query_collection(collection_name: str, query_embedding: list[float], top_k: int = 5) -> list[dict]:
-    """
-    Given a query embedding, returns the top_k most relevant chunks.
-    """
+def query_collection(
+    collection_name: str,
+    query_embedding: list[float],
+    top_k: int = 6,
+    n_candidates: int = 15,
+    max_distance: float = 0.7,
+) -> list[dict]:
+
     collection = get_or_create_collection(collection_name)
+
+    count = collection.count()
+    if count == 0:
+        return []
+
+    # Never request more results than exist in the collection
+    actual_candidates = min(n_candidates, count)
 
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=top_k
+        n_results=actual_candidates,
+        include=["documents", "metadatas", "distances"],
     )
 
-    retrieved = []
+    retrieved: list[dict] = []
     for i in range(len(results["ids"][0])):
+        distance = results["distances"][0][i]
+        if distance > max_distance:
+            # Results are sorted by distance ascending, so once we exceed the
+            # threshold all subsequent results will also exceed it.
+            break
+
         retrieved.append({
             "chunk_id": results["ids"][0][i],
             "text": results["documents"][0][i],
             "page_number": results["metadatas"][0][i]["page_number"],
-            "distance": results["distances"][0][i]
+            "chunk_index": results["metadatas"][0][i].get("chunk_index", i),
+            "distance": round(distance, 4),
+            # cosine_sim = 1 - distance (valid when embeddings are unit-normalized)
+            "score": round(max(0.0, 1.0 - distance), 4),
         })
+
+        if len(retrieved) >= top_k:
+            break
+
     return retrieved
 
 
 def get_all_chunks(collection_name: str) -> list[dict]:
     """
-    Retrieves all chunks from a collection for full-text analysis.
+    Retrieves all chunks from a collection (used for full-text analysis / summarization).
     """
     collection = get_or_create_collection(collection_name)
     data = collection.get()
@@ -85,6 +119,6 @@ def get_all_chunks(collection_name: str) -> list[dict]:
             chunks.append({
                 "chunk_id": data["ids"][i],
                 "text": doc_text,
-                "page_number": page_num
+                "page_number": page_num,
             })
-    return chunks
+    return chunks

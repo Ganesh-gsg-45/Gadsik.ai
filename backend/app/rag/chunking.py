@@ -1,11 +1,10 @@
+import re
 from pathlib import Path
 from pypdf import PdfReader
 
+
 def extract_text_from_pdf(pdf_path: str) -> list[dict]:
-    """
-    Extracts text page-by-page from a PDF document.
-    Returns a list of dicts with page number and cleaned text.
-    """
+
     path = Path(pdf_path)
     if not path.exists():
         raise FileNotFoundError(f"PDF file not found at: {pdf_path}")
@@ -15,31 +14,41 @@ def extract_text_from_pdf(pdf_path: str) -> list[dict]:
 
     for page_idx, page in enumerate(reader.pages):
         raw_text = page.extract_text() or ""
-        cleaned_text = " ".join(raw_text.split())
 
-        if cleaned_text:
+        # Normalize horizontal whitespace only — keep newlines intact
+        cleaned = re.sub(r"[ \t]+", " ", raw_text)
+        # Collapse 3+ newlines → two (one blank line = paragraph boundary)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+        if cleaned:
             extracted_pages.append({
                 "page_number": page_idx + 1,
-                "text": cleaned_text
+                "text": cleaned,
             })
 
     return extracted_pages
 
 
 def _split_into_sentences(text: str) -> list[str]:
-    """Splits text on common sentence terminators while preserving readable segments."""
-    import re
-    sentences = re.split(r'(?<=[.!?])\s+', text)
-    return [s.strip() for s in sentences if s.strip()]
+   
+    paragraphs = re.split(r"\n\n+", text)
+    sentences: list[str] = []
+    for para in paragraphs:
+        # Split within each paragraph on sentence-ending punctuation
+        sents = re.split(r"(?<=[.!?])\s+", para)
+        sentences.extend(s.strip() for s in sents if s.strip())
+    return sentences
 
 
-def chunk_text(pdf_pages: list[dict], chunk_size: int = 1000, overlap: int = 150) -> list[dict]:
-    """
-    Splits page-level text into sentence-aware overlapping chunks.
-    Maintains clean grammatical boundaries and attaches source page numbers.
-    """
-    chunks = []
-    chunk_id = 0
+def chunk_text(
+    pdf_pages: list[dict],
+    document_id: str = "",
+    chunk_size: int = 500,
+    overlap: int = 80,
+) -> list[dict]:
+
+    chunks: list[dict] = []
+    chunk_idx = 0
 
     for page in pdf_pages:
         text = page["text"]
@@ -52,17 +61,19 @@ def chunk_text(pdf_pages: list[dict], chunk_size: int = 1000, overlap: int = 150
         for sentence in sentences:
             sentence_len = len(sentence)
 
-            # If adding this sentence exceeds chunk_size and we already have content
+            # Flush current chunk when adding this sentence would exceed the limit
             if current_len + sentence_len > chunk_size and current_chunk:
                 chunk_str = " ".join(current_chunk)
+                chunk_id = f"{document_id}_{chunk_idx}" if document_id else str(chunk_idx)
                 chunks.append({
                     "chunk_id": chunk_id,
+                    "chunk_index": chunk_idx,
                     "page_number": page_number,
-                    "text": chunk_str
+                    "text": chunk_str,
                 })
-                chunk_id += 1
+                chunk_idx += 1
 
-                # Retain overlap from end of current chunk
+                # Carry forward the tail of the current chunk as overlap
                 overlap_chunk: list[str] = []
                 overlap_len = 0
                 for prev_sent in reversed(current_chunk):
@@ -78,14 +89,16 @@ def chunk_text(pdf_pages: list[dict], chunk_size: int = 1000, overlap: int = 150
             current_chunk.append(sentence)
             current_len += sentence_len
 
-        # Append trailing sentence chunk for this page
+        # Flush any remaining sentences for this page
         if current_chunk:
             chunk_str = " ".join(current_chunk)
+            chunk_id = f"{document_id}_{chunk_idx}" if document_id else str(chunk_idx)
             chunks.append({
                 "chunk_id": chunk_id,
+                "chunk_index": chunk_idx,
                 "page_number": page_number,
-                "text": chunk_str
+                "text": chunk_str,
             })
-            chunk_id += 1
+            chunk_idx += 1
 
-    return chunks
+    return chunks

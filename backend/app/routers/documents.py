@@ -27,17 +27,36 @@ MAX_FILE_SIZE = 25 * 1024 * 1024  # 25MB max upload limit
 
 def _run_pdf_pipeline(tmp_path: str, document_id: str):
     """CPU-bound worker to parse, chunk, embed, and store vectors."""
+    import time
+
+    t0 = time.perf_counter()
     pages = extract_text_from_pdf(tmp_path)
     if not pages:
         raise ValueError("Document contains no readable text or is a scanned image requiring OCR")
+    t_extract = time.perf_counter() - t0
 
-    chunks = chunk_text(pages)
+    t1 = time.perf_counter()
+    # Pass document_id so each chunk gets a globally unique ID (e.g. "doc-uuid_42")
+    # This prevents ID collisions when the same collection is re-indexed.
+    chunks = chunk_text(pages, document_id=document_id)
     if not chunks:
         raise ValueError("No text chunks could be extracted from document")
+    t_chunk = time.perf_counter() - t1
 
+    t2 = time.perf_counter()
     texts = [c["text"] for c in chunks]
     embeddings = embed_texts(texts)
+    t_embed = time.perf_counter() - t2
+
+    t3 = time.perf_counter()
     chunk_count = store_chunks(document_id, chunks, embeddings)
+    t_store = time.perf_counter() - t3
+
+    print(
+        f"[Pipeline] doc={document_id} | pages={len(pages)} chunks={chunk_count} "
+        f"| extract={t_extract:.2f}s chunk={t_chunk:.2f}s embed={t_embed:.2f}s store={t_store:.2f}s "
+        f"| total={(t_extract+t_chunk+t_embed+t_store):.2f}s"
+    )
 
     full_text = "\n\n".join(
         f"[Page {p['page_number']}]: {p['text']}" for p in pages
