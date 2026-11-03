@@ -12,15 +12,19 @@ import {
   Settings,
   PanelLeftClose,
   FileText,
+  Sparkles,
+  Layers
 } from 'lucide-react';
 import { useChat } from '../../context/ChatContext';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import './Sidebar.css';
 
 interface SidebarProps {
   isOpen: boolean;
   onToggle: () => void;
   onOpenSettings: () => void;
+  onOpenDocDrawer?: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -29,6 +33,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onToggle,
   onOpenSettings,
+  onOpenDocDrawer,
   theme,
   onToggleTheme,
 }) => {
@@ -42,8 +47,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     searchQuery,
     setSearchQuery,
     backendHealthy,
+    documents,
   } = useChat();
   const { user } = useAuth();
+  const toast = useToast();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState<string>('');
@@ -57,7 +64,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleSaveRename = async (e: React.MouseEvent | React.FormEvent, id: string) => {
     e.stopPropagation();
     if (editTitle.trim()) {
-      await renameConversation(id, editTitle.trim());
+      try {
+        await renameConversation(id, editTitle.trim());
+        toast.success('Conversation renamed');
+      } catch {
+        toast.error('Failed to rename conversation');
+      }
     }
     setEditingId(null);
   };
@@ -69,8 +81,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (window.confirm('Delete this conversation?')) {
-      await deleteConversation(id);
+    if (window.confirm('Delete this conversation? All associated messages and vectors will be removed.')) {
+      try {
+        await deleteConversation(id);
+        toast.info('Conversation deleted');
+      } catch {
+        toast.error('Failed to delete conversation');
+      }
     }
   };
 
@@ -79,15 +96,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     (c.title || 'New Chat').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  // Group by relative time (Today, Yesterday, Older)
+  // Group by relative time (Today, Yesterday, Previous 7 Days, Older)
   const groupConversations = () => {
     const today: typeof conversations = [];
     const yesterday: typeof conversations = [];
+    const last7Days: typeof conversations = [];
     const older: typeof conversations = [];
 
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const yesterdayStart = todayStart - 86400000;
+    const sevenDaysStart = todayStart - 7 * 86400000;
 
     filteredConversations.forEach((conv) => {
       const convTime = new Date(conv.updated_at || conv.created_at).getTime();
@@ -95,52 +114,155 @@ export const Sidebar: React.FC<SidebarProps> = ({
         today.push(conv);
       } else if (convTime >= yesterdayStart) {
         yesterday.push(conv);
+      } else if (convTime >= sevenDaysStart) {
+        last7Days.push(conv);
       } else {
         older.push(conv);
       }
     });
 
-    return { today, yesterday, older };
+    return { today, yesterday, last7Days, older };
   };
 
-  const groups = groupConversations();
+  const { today, yesterday, last7Days, older } = groupConversations();
+
+  const renderGroup = (title: string, list: typeof conversations) => {
+    if (list.length === 0) return null;
+
+    return (
+      <div className="conv-group" key={title}>
+        <div className="section-label">{title}</div>
+        {list.map((conv) => {
+          const isActive = conv.id === currentConversationId;
+          const isEditing = conv.id === editingId;
+          const hasDocPrefix = (conv.title || '').startsWith('Doc: ');
+
+          return (
+            <div
+              key={conv.id}
+              className={`conversation-item ${isActive ? 'active' : ''}`}
+              onClick={() => selectConversation(conv.id)}
+            >
+              <div className="conv-title-wrapper">
+                {hasDocPrefix ? (
+                  <FileText size={14} className="conv-type-icon doc" />
+                ) : (
+                  <MessageSquare size={14} className="conv-type-icon chat" />
+                )}
+
+                {isEditing ? (
+                  <input
+                    type="text"
+                    className="rename-input"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveRename(e, conv.id);
+                      if (e.key === 'Escape') setEditingId(null);
+                    }}
+                    autoFocus
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                ) : (
+                  <span className="conv-title">{conv.title || 'New Chat'}</span>
+                )}
+              </div>
+
+              <div className="conv-actions">
+                {isEditing ? (
+                  <>
+                    <button
+                      className="conv-action-btn save"
+                      onClick={(e) => handleSaveRename(e, conv.id)}
+                      title="Save"
+                    >
+                      <Check size={13} />
+                    </button>
+                    <button
+                      className="conv-action-btn cancel"
+                      onClick={handleCancelRename}
+                      title="Cancel"
+                    >
+                      <X size={13} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      className="conv-action-btn"
+                      onClick={(e) => handleStartRename(e, conv.id, conv.title)}
+                      title="Rename"
+                    >
+                      <Edit2 size={12} />
+                    </button>
+                    <button
+                      className="conv-action-btn delete"
+                      onClick={(e) => handleDelete(e, conv.id)}
+                      title="Delete"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <aside className={`sidebar-container ${!isOpen ? 'sidebar-collapsed' : ''}`}>
-      {/* Header */}
+      {/* Brand Header */}
       <div className="sidebar-header">
-        <a href="#" onClick={(e) => { e.preventDefault(); newChat(); }} className="brand-logo">
-          <img
-            src="/logo.png"
-            alt="Gadsik.ai logo"
-            style={{ width: '32px', height: '32px', objectFit: 'contain', borderRadius: '6px', flexShrink: 0 }}
-          />
-          <span>Gadsik.ai</span>
-          <span className="brand-badge">2.0 RAG</span>
-        </a>
+        <div className="brand-logo">
+          <div className="brand-icon">
+            <Sparkles size={16} />
+          </div>
+          <span className="brand-name">Gadsik.ai</span>
+          <span className="brand-badge">3.0 PRO</span>
+        </div>
+
         <button
-          className="conv-action-btn"
+          className="sidebar-toggle-btn"
           onClick={onToggle}
-          title="Collapse sidebar"
+          title="Close sidebar"
+          aria-label="Close sidebar"
         >
           <PanelLeftClose size={18} />
         </button>
       </div>
 
-      {/* New Chat Button */}
+      {/* New Chat Primary Action */}
       <div className="sidebar-actions">
         <button className="new-chat-btn" onClick={newChat}>
           <div className="new-chat-btn-left">
-            <Plus size={16} />
+            <Plus size={15} />
             <span>New Chat</span>
           </div>
           <span className="shortcut-pill">Ctrl+K</span>
         </button>
       </div>
 
-      {/* Search Conversations */}
+      {/* Quick Access: Document Knowledge Base */}
+      {onOpenDocDrawer && (
+        <div className="sidebar-secondary-action">
+          <button className="doc-library-btn" onClick={onOpenDocDrawer}>
+            <div className="doc-library-left">
+              <Layers size={14} color="var(--accent-primary)" />
+              <span>Knowledge Base</span>
+            </div>
+            {documents.length > 0 && (
+              <span className="doc-badge-count">{documents.length}</span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Search Input */}
       <div className="sidebar-search">
-        <Search size={14} className="search-icon" />
+        <Search size={13} className="search-icon" />
         <input
           type="text"
           className="search-input"
@@ -148,190 +270,68 @@ export const Sidebar: React.FC<SidebarProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
         />
+        {searchQuery && (
+          <button className="clear-search-btn" onClick={() => setSearchQuery('')}>
+            <X size={12} />
+          </button>
+        )}
       </div>
 
-      {/* Conversations List */}
+      {/* Chat History Grouped */}
       <div className="conversations-list">
         {filteredConversations.length === 0 ? (
-          <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-            {searchQuery ? 'No chats match your search' : 'No conversation history yet. Start a new chat!'}
+          <div className="empty-history-text">
+            {searchQuery ? 'No matching conversations' : 'No chats yet'}
           </div>
         ) : (
           <>
-            {groups.today.length > 0 && (
-              <>
-                <div className="section-label">Today</div>
-                {groups.today.map((conv) => (
-                  <ConversationItem
-                    key={conv.id}
-                    conv={conv}
-                    isActive={conv.id === currentConversationId}
-                    isEditing={editingId === conv.id}
-                    editTitle={editTitle}
-                    setEditTitle={setEditTitle}
-                    onSelect={() => selectConversation(conv.id)}
-                    onStartRename={(e) => handleStartRename(e, conv.id, conv.title)}
-                    onSaveRename={(e) => handleSaveRename(e, conv.id)}
-                    onCancelRename={handleCancelRename}
-                    onDelete={(e) => handleDelete(e, conv.id)}
-                  />
-                ))}
-              </>
-            )}
-
-            {groups.yesterday.length > 0 && (
-              <>
-                <div className="section-label">Yesterday</div>
-                {groups.yesterday.map((conv) => (
-                  <ConversationItem
-                    key={conv.id}
-                    conv={conv}
-                    isActive={conv.id === currentConversationId}
-                    isEditing={editingId === conv.id}
-                    editTitle={editTitle}
-                    setEditTitle={setEditTitle}
-                    onSelect={() => selectConversation(conv.id)}
-                    onStartRename={(e) => handleStartRename(e, conv.id, conv.title)}
-                    onSaveRename={(e) => handleSaveRename(e, conv.id)}
-                    onCancelRename={handleCancelRename}
-                    onDelete={(e) => handleDelete(e, conv.id)}
-                  />
-                ))}
-              </>
-            )}
-
-            {groups.older.length > 0 && (
-              <>
-                <div className="section-label">Previous Days</div>
-                {groups.older.map((conv) => (
-                  <ConversationItem
-                    key={conv.id}
-                    conv={conv}
-                    isActive={conv.id === currentConversationId}
-                    isEditing={editingId === conv.id}
-                    editTitle={editTitle}
-                    setEditTitle={setEditTitle}
-                    onSelect={() => selectConversation(conv.id)}
-                    onStartRename={(e) => handleStartRename(e, conv.id, conv.title)}
-                    onSaveRename={(e) => handleSaveRename(e, conv.id)}
-                    onCancelRename={handleCancelRename}
-                    onDelete={(e) => handleDelete(e, conv.id)}
-                  />
-                ))}
-              </>
-            )}
+            {renderGroup('Today', today)}
+            {renderGroup('Yesterday', yesterday)}
+            {renderGroup('Previous 7 Days', last7Days)}
+            {renderGroup('Older', older)}
           </>
         )}
       </div>
 
-      {/* Footer */}
+      {/* User Profile & Settings Footer */}
       <div className="sidebar-footer">
-        <button className="user-profile-btn" onClick={onOpenSettings}>
-          <div className="user-info">
-            <div className="user-avatar">
+        <div className="backend-health-indicator" title={backendHealthy ? "Connected to FastAPI & Supabase" : "Backend API offline"}>
+          <span className={`health-dot ${backendHealthy ? 'online' : 'offline'}`} />
+          <span className="health-label">{backendHealthy ? 'API Connected' : 'Connecting API...'}</span>
+        </div>
+
+        <div className="user-profile-row">
+          <div className="user-profile-info" onClick={onOpenSettings} style={{ cursor: 'pointer' }}>
+            <div className="user-avatar-small">
               {user?.email ? user.email.charAt(0).toUpperCase() : 'G'}
             </div>
-            <div className="user-email">{user?.email || 'Guest User'}</div>
+            <div className="user-details-text">
+              <span className="user-display-email" title={user?.email || 'Guest User'}>
+                {user?.email ? user.email.split('@')[0] : 'Guest User'}
+              </span>
+              <span className="user-plan-label">Free Workspace</span>
+            </div>
           </div>
-          <Settings size={16} color="var(--text-muted)" />
-        </button>
 
-        <div className="sidebar-bottom-row">
-          <div className="health-badge">
-            <div className={`health-dot ${!backendHealthy ? 'disconnected' : ''}`} />
-            <span>{backendHealthy ? 'Backend API Connected' : 'API Connecting...'}</span>
+          <div className="user-footer-actions">
+            <button
+              className="icon-action-btn"
+              onClick={onToggleTheme}
+              title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+
+            <button
+              className="icon-action-btn"
+              onClick={onOpenSettings}
+              title="Settings"
+            >
+              <Settings size={15} />
+            </button>
           </div>
-          <button
-            className="theme-toggle-btn"
-            onClick={onToggleTheme}
-            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
-          >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
         </div>
       </div>
     </aside>
-  );
-};
-
-interface ConversationItemProps {
-  conv: { id: string; title: string | null };
-  isActive: boolean;
-  isEditing: boolean;
-  editTitle: string;
-  setEditTitle: (t: string) => void;
-  onSelect: () => void;
-  onStartRename: (e: React.MouseEvent) => void;
-  onSaveRename: (e: React.MouseEvent | React.FormEvent) => void;
-  onCancelRename: (e: React.MouseEvent) => void;
-  onDelete: (e: React.MouseEvent) => void;
-}
-
-const ConversationItem: React.FC<ConversationItemProps> = ({
-  conv,
-  isActive,
-  isEditing,
-  editTitle,
-  setEditTitle,
-  onSelect,
-  onStartRename,
-  onSaveRename,
-  onCancelRename,
-  onDelete,
-}) => {
-  return (
-    <div
-      className={`conversation-item ${isActive ? 'active' : ''}`}
-      onClick={isEditing ? undefined : onSelect}
-    >
-      {isEditing ? (
-        <form
-          onSubmit={onSaveRename}
-          style={{ display: 'flex', alignItems: 'center', gap: '4px', width: '100%' }}
-        >
-          <input
-            autoFocus
-            type="text"
-            className="rename-input"
-            value={editTitle}
-            onChange={(e) => setEditTitle(e.target.value)}
-            onClick={(e) => e.stopPropagation()}
-          />
-          <button type="submit" className="conv-action-btn" onClick={onSaveRename}>
-            <Check size={14} color="#10b981" />
-          </button>
-          <button type="button" className="conv-action-btn" onClick={onCancelRename}>
-            <X size={14} color="#ef4444" />
-          </button>
-        </form>
-      ) : (
-        <>
-          <div className="conv-title-wrapper">
-            {conv.title?.toLowerCase().includes('doc') ? (
-              <FileText size={15} color="var(--accent-primary)" />
-            ) : (
-              <MessageSquare size={15} color="var(--text-muted)" />
-            )}
-            <span className="conv-title">{conv.title || 'New Chat'}</span>
-          </div>
-          <div className="conv-actions">
-            <button
-              className="conv-action-btn"
-              title="Rename"
-              onClick={onStartRename}
-            >
-              <Edit2 size={13} />
-            </button>
-            <button
-              className="conv-action-btn delete"
-              title="Delete"
-              onClick={onDelete}
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
-        </>
-      )}
-    </div>
   );
 };

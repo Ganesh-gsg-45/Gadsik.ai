@@ -11,21 +11,27 @@ export interface Conversation {
   updated_at: string;
 }
 
+export interface RetrievedChunk {
+  chunk_id: string;
+  text: string;
+  page_number: number;
+  distance: number;
+  score?: number;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;
   role: 'user' | 'assistant' | 'tool';
   content: string;
   tool_calls?: any;
-  tool_results?: any;
+  tool_results?: {
+    retrieved_chunks?: RetrievedChunk[];
+    [key: string]: any;
+  } | null;
   created_at: string;
   tokens_used?: number;
-  retrieved_chunks?: {
-    chunk_id: string;
-    text: string;
-    page_number: number;
-    distance?: number;
-  }[];
+  retrieved_chunks?: RetrievedChunk[];
 }
 
 export interface Document {
@@ -38,13 +44,7 @@ export interface Document {
   status: 'pending' | 'processing' | 'ready' | 'failed';
   error_message?: string | null;
   created_at: string;
-}
-
-export interface RetrievedChunk {
-  chunk_id: string;
-  text: string;
-  page_number: number;
-  distance: number;
+  full_text?: string | null;
 }
 
 export interface RetrievalResponse {
@@ -60,3 +60,9 @@ export interface DocumentSummaryResult {
   tokens_used: number;
 }
 
+export interface CitationRef {
+  pageNumber: number;
+  snippet?: string;
+  score?: number;
+  documentName?: string;
+}

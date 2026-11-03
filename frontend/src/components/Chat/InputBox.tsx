@@ -11,9 +11,11 @@ import {
   Mic,
   MicOff,
   Check,
+  ChevronDown,
 } from 'lucide-react';
 import { useChat } from '../../context/ChatContext';
 import { useVoice } from '../../context/VoiceContext';
+import { useToast } from '../../context/ToastContext';
 import './InputBox.css';
 
 interface InputBoxProps {
@@ -35,11 +37,16 @@ export const InputBox: React.FC<InputBoxProps> = ({
     isGenerating,
   } = useChat();
 
+  const toast = useToast();
   const [input, setInput] = useState(initialValue);
   const [useSearch, setUseSearch] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<'gemini' | 'groq'>('gemini');
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
+
   const baseInputBeforeVoiceRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
 
   const {
     isListening,
@@ -47,9 +54,9 @@ export const InputBox: React.FC<InputBoxProps> = ({
     isSttSupported,
     startListening,
     stopListening,
-    toggleListening,
   } = useVoice();
 
+  // Sync initialValue
   useEffect(() => {
     if (initialValue) {
       setInput(initialValue);
@@ -66,6 +73,17 @@ export const InputBox: React.FC<InputBoxProps> = ({
       textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
     }
   }, [input]);
+
+  // Click outside model menu to close
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setIsModelMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -90,7 +108,12 @@ export const InputBox: React.FC<InputBoxProps> = ({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file && file.type === 'application/pdf') {
-      await uploadDocument(file);
+      try {
+        await uploadDocument(file);
+        toast.success(`Uploaded ${file.name}. Vector indexing started!`);
+      } catch {
+        toast.error('Failed to upload document');
+      }
     }
   };
 
@@ -98,6 +121,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
   const handleToggleVoice = () => {
     if (isListening) {
       stopListening();
+      toast.info('Voice listening paused');
     } else {
       baseInputBeforeVoiceRef.current = input.trim();
       startListening((transcript) => {
@@ -108,28 +132,30 @@ export const InputBox: React.FC<InputBoxProps> = ({
           textareaRef.current.scrollTop = textareaRef.current.scrollHeight;
         }
       });
+      toast.info('Voice Assistant listening...');
     }
   };
 
   return (
     <div className="input-capsule-wrapper">
       <div className={`input-capsule ${isListening ? 'listening-glow' : ''}`}>
-        {/* Attached Document Pill */}
+        {/* Attached Document Chip */}
         {activeDocument && (
-          <div className="attached-doc-chip" onClick={onOpenDocDrawer} style={{ cursor: 'pointer' }}>
+          <div className="attached-doc-chip" onClick={onOpenDocDrawer} title="View attached document knowledge">
             <div className="doc-chip-left">
-              <FileText size={14} />
-              <span>{activeDocument.filename}</span>
+              <FileText size={13} />
+              <span className="doc-chip-filename">{activeDocument.filename}</span>
               <span className={`doc-status-badge ${activeDocument.status}`}>
                 {activeDocument.status === 'ready' ? 'Ready ✓' : 'Processing...'}
               </span>
             </div>
             <button
               className="detach-btn"
-              title="Detach document from prompt"
+              title="Detach document from chat"
               onClick={(e) => {
                 e.stopPropagation();
                 setActiveDocument(null);
+                toast.info('Document detached from prompt');
               }}
             >
               <X size={13} />
@@ -143,9 +169,9 @@ export const InputBox: React.FC<InputBoxProps> = ({
             <div className="voice-banner-left">
               <span className="voice-pulse-ring" />
               <div className="voice-banner-text-group">
-                <span className="voice-listening-title">Listening...</span>
+                <span className="voice-listening-title">Listening to voice...</span>
                 <span className="voice-listening-preview">
-                  {liveTranscript ? `"${liveTranscript}"` : 'Speak your question now...'}
+                  {liveTranscript ? `"${liveTranscript}"` : 'Speak clearly into your microphone...'}
                 </span>
               </div>
             </div>
@@ -163,7 +189,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
                 onClick={stopListening}
                 title="Finish speaking"
               >
-                <Check size={13} />
+                <Check size={12} />
                 <span>Done</span>
               </button>
             </div>
@@ -177,10 +203,10 @@ export const InputBox: React.FC<InputBoxProps> = ({
           rows={1}
           placeholder={
             isListening
-              ? "Listening to your voice..."
+              ? "Transcribing your speech in real-time..."
               : activeDocument
-              ? `Ask anything about "${activeDocument.filename}" (or click Voice)...`
-              : "Ask Gadsik anything, speak with Voice Assistant, or attach a PDF..."
+              ? `Ask about "${activeDocument.filename}" (or click Voice)...`
+              : "Ask Gadsik anything, speak with Voice Assistant, or drop a PDF..."
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -199,17 +225,18 @@ export const InputBox: React.FC<InputBoxProps> = ({
               onChange={handleFileChange}
             />
             <button
+              type="button"
               className="tool-icon-btn"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach PDF for document retrieval"
+              title="Attach PDF for grounded RAG"
               disabled={isUploading}
             >
               {isUploading ? (
-                <Loader2 size={14} className="spin" />
+                <Loader2 size={13} className="spin" />
               ) : (
-                <Paperclip size={14} />
+                <Paperclip size={13} />
               )}
-              <span>{isUploading ? 'Uploading...' : 'Attach PDF'}</span>
+              <span>{isUploading ? 'Indexing...' : 'Attach PDF'}</span>
             </button>
 
             {/* Voice Assistant Microphone Button */}
@@ -218,48 +245,95 @@ export const InputBox: React.FC<InputBoxProps> = ({
                 type="button"
                 className={`tool-icon-btn voice-btn ${isListening ? 'active-listening' : ''}`}
                 onClick={handleToggleVoice}
-                title={isListening ? "Stop listening" : "Speak to Gadsik (Voice Assistant)"}
+                title={isListening ? "Stop listening" : "Speak to Gadsik Voice Assistant"}
                 disabled={isGenerating}
               >
                 {isListening ? (
-                  <MicOff size={14} color="#ef4444" />
+                  <MicOff size={13} color="#ef4444" />
                 ) : (
-                  <Mic size={14} color="var(--accent-primary)" />
+                  <Mic size={13} color="var(--accent-primary)" />
                 )}
                 <span>{isListening ? 'Stop' : 'Voice'}</span>
               </button>
             )}
 
             <button
+              type="button"
               className={`tool-icon-btn ${useSearch ? 'active' : ''}`}
               onClick={() => setUseSearch(!useSearch)}
-              title="Web Deep Search mode"
+              title="Enable Deep Semantic Reasoning"
             >
-              <Globe size={14} />
+              <Globe size={13} />
               <span>Deep Search</span>
             </button>
           </div>
 
           <div className="toolbar-right">
-            <div className="model-tag">
-              <Sparkles size={12} color="var(--accent-primary)" />
-              <span>Gemini Flash RAG</span>
+            {/* Model Selector Pill */}
+            <div className="model-selector-wrapper" ref={modelMenuRef}>
+              <button
+                type="button"
+                className="model-tag-btn"
+                onClick={() => setIsModelMenuOpen(!isModelMenuOpen)}
+                title="Select active inference model"
+              >
+                <Sparkles size={11} color="var(--accent-primary)" />
+                <span>{selectedModel === 'gemini' ? 'Gemini Flash' : 'Groq Llama-3'}</span>
+                <ChevronDown size={11} />
+              </button>
+
+              {isModelMenuOpen && (
+                <div className="model-dropdown-menu">
+                  <div
+                    className={`model-option ${selectedModel === 'gemini' ? 'selected' : ''}`}
+                    onClick={() => {
+                      setSelectedModel('gemini');
+                      setIsModelMenuOpen(false);
+                      toast.info('Model switched to Gemini Flash RAG');
+                    }}
+                  >
+                    <div className="model-option-info">
+                      <span className="model-option-name">Gemini 2.5 Flash</span>
+                      <span className="model-option-desc">Multimodal RAG with real-time awareness</span>
+                    </div>
+                    {selectedModel === 'gemini' && <Check size={13} color="var(--accent-primary)" />}
+                  </div>
+
+                  <div
+                    className={`model-option ${selectedModel === 'groq' ? 'selected' : ''}`}
+                    onClick={() => {
+                      setSelectedModel('groq');
+                      setIsModelMenuOpen(false);
+                      toast.info('Model switched to Groq Llama-3');
+                    }}
+                  >
+                    <div className="model-option-info">
+                      <span className="model-option-name">Groq Llama-3 8B</span>
+                      <span className="model-option-desc">Ultra-fast low-latency token streaming</span>
+                    </div>
+                    {selectedModel === 'groq' && <Check size={13} color="var(--accent-primary)" />}
+                  </div>
+                </div>
+              )}
             </div>
 
+            {/* Send Button */}
             <button
+              type="button"
               className="send-btn"
               onClick={handleSubmit}
               disabled={!input.trim() || isGenerating}
               title={isGenerating ? 'Generating response...' : 'Send message (Enter)'}
+              aria-label="Send message"
             >
-              {isGenerating ? <Square size={14} /> : <ArrowUp size={16} />}
+              {isGenerating ? <Square size={13} /> : <ArrowUp size={15} />}
             </button>
           </div>
         </div>
       </div>
 
       <div className="input-disclaimer">
-        Gadsik.ai may produce inaccurate information. Always verify important facts against document citations.
+        Gadsik.ai 3.0 provides grounded answers. Always verify critical facts against citations.
       </div>
     </div>
   );

@@ -1,19 +1,33 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { AuthProvider } from './context/AuthContext';
-import { ChatProvider } from './context/ChatContext';
+import { ChatProvider, useChat } from './context/ChatContext';
 import { VoiceProvider } from './context/VoiceContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { ChatArea } from './components/Chat/ChatArea';
 import { DocumentDrawer } from './components/DocumentDrawer/DocumentDrawer';
+import { SourceInspector } from './components/SourceInspector/SourceInspector';
 import { AuthModal } from './components/Auth/AuthModal';
 import { SettingsModal } from './components/Settings/SettingsModal';
+import type { CitationRef, RetrievedChunk, Document } from './types';
 import './styles/theme.css';
 import './styles/markdown.css';
 import './App.css';
 
 function MainApp() {
+  const {
+    messages,
+    documents,
+    activeDocument,
+    setActiveDocument,
+    sendMessage,
+  } = useChat();
+  const { addToast } = useToast();
+
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isDocDrawerOpen, setIsDocDrawerOpen] = useState(false);
+  const [isInspectorOpen, setIsInspectorOpen] = useState(false);
+  const [activeCitation, setActiveCitation] = useState<CitationRef | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -38,9 +52,32 @@ function MainApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Compute latest retrieved chunks from the latest assistant message that contains tool_results
+  const latestRetrievedChunks: RetrievedChunk[] = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.role === 'assistant' && msg.tool_results?.retrieved_chunks && msg.tool_results.retrieved_chunks.length > 0) {
+        return msg.tool_results.retrieved_chunks;
+      }
+    }
+    return [];
+  }, [messages]);
+
+  const handleCitationClick = (citation: CitationRef) => {
+    setActiveCitation(citation);
+    setIsInspectorOpen(true);
+    addToast(`Viewing Source: Page ${citation.pageNumber}`, 'info');
+  };
+
+  const handleOpenSummary = async (doc: Document) => {
+    setActiveDocument(doc);
+    addToast(`Summarizing "${doc.filename}"...`, 'info');
+    await sendMessage(`Please summarize the key takeaways and main topics from the document "${doc.filename}".`);
+  };
+
   return (
     <div className="app-layout">
-      {/* Kimi AI Sidebar */}
+      {/* 1. Left Sidebar */}
       <Sidebar
         isOpen={isSidebarOpen}
         onToggle={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -49,11 +86,29 @@ function MainApp() {
         onToggleTheme={toggleTheme}
       />
 
-      {/* Main Workspace */}
+      {/* 2. Center Chat & Workspace Area */}
       <ChatArea
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         onOpenDocDrawer={() => setIsDocDrawerOpen(true)}
+        isInspectorOpen={isInspectorOpen}
+        onToggleInspector={() => setIsInspectorOpen(!isInspectorOpen)}
+        onCitationClick={handleCitationClick}
+      />
+
+      {/* 3. Right Source & Citations Inspector Panel */}
+      <SourceInspector
+        isOpen={isInspectorOpen}
+        onClose={() => setIsInspectorOpen(false)}
+        activeDocument={activeDocument}
+        documents={documents}
+        activeCitation={activeCitation}
+        latestRetrievedChunks={latestRetrievedChunks}
+        onSelectDocument={(doc) => {
+          setActiveDocument(doc);
+          addToast(`Active document set to "${doc.filename}"`, 'success');
+        }}
+        onOpenSummary={handleOpenSummary}
       />
 
       {/* Slide-over Document Drawer */}
@@ -83,7 +138,9 @@ export default function App() {
     <AuthProvider>
       <ChatProvider>
         <VoiceProvider>
-          <MainApp />
+          <ToastProvider>
+            <MainApp />
+          </ToastProvider>
         </VoiceProvider>
       </ChatProvider>
     </AuthProvider>

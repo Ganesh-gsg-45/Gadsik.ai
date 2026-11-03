@@ -249,9 +249,13 @@ async def send_message(
             tokens_used,
         )
 
-    # Persist assistant reply
+    # Persist assistant reply with retrieved source chunks (if document-grounded)
     assistant_msg = await msg_repo.create_message(
-        pool, conversation_id, "assistant", reply_text
+        pool,
+        conversation_id,
+        "assistant",
+        reply_text,
+        tool_results={"retrieved_chunks": retrieved_chunks} if body.document_id and 'retrieved_chunks' in locals() and retrieved_chunks else None
     )
 
     # Log token usage (fire-and-forget — don't let logging break chat)
