@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import os
 import re
 import tempfile
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25MB max upload limit
 
 
-# ── Background worker ─────────────────────────────────────────────────────────
+# â”€â”€ Background worker â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _run_pdf_pipeline(tmp_path: str, document_id: str):
     """CPU-bound worker to parse, chunk, embed, and store vectors."""
@@ -66,7 +66,7 @@ def _run_pdf_pipeline(tmp_path: str, document_id: str):
 
 async def _process_document(pool, document_id: str, contents: bytes):
     """
-    Runs PDF → chunk → embed → ChromaDB pipeline in the background.
+    Runs PDF â†’ chunk â†’ embed â†’ ChromaDB pipeline in the background.
     The HTTP response has already been sent by the time this runs.
     A temporary file is created internally and cleaned up in the finally block.
     """
@@ -94,7 +94,7 @@ async def _process_document(pool, document_id: str, contents: bytes):
             os.remove(tmp_path)
 
 
-# ── Upload ────────────────────────────────────────────────────────────────────
+# â”€â”€ Upload â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.post("/upload", response_model=DocumentOut, status_code=202)
 @limiter.limit("10/minute")
@@ -145,7 +145,7 @@ async def upload_document(
     })
     await doc_repo.update_document_status(pool, doc["id"], "processing")
 
-    # Queue processing — returns to caller immediately
+    # Queue processing â€” returns to caller immediately
     background_tasks.add_task(_process_document, pool, document_id, contents)
 
     doc["storage_path"] = storage_path
@@ -153,7 +153,7 @@ async def upload_document(
     return doc
 
 
-# ── List documents for a conversation ────────────────────────────────────
+# â”€â”€ List documents for a conversation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.get("", response_model=list[DocumentOut])
 async def list_documents(
@@ -165,7 +165,7 @@ async def list_documents(
     return await doc_repo.list_documents_by_conversation(pool, conversation_id, user_id)
 
 
-# ── Get single document (for status polling) ─────────────────────────────
+# â”€â”€ Get single document (for status polling) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.get("/{document_id}", response_model=DocumentOut)
 async def get_document(
@@ -180,7 +180,7 @@ async def get_document(
     return doc
 
 
-# ── Retrieve chunks (semantic search query) ───────────────────────────────────
+# â”€â”€ Retrieve chunks (semantic search query) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class RetrieveRequest(BaseModel):
     question: str
@@ -208,7 +208,9 @@ async def retrieve_from_document(
         query_collection,
         doc["chroma_collection_id"] or document_id,
         query_vec,
+        body.question,   # query_text for keyword-overlap rescue
         top_k=body.top_k,
+        max_distance=0.85,
     )
 
     return {
@@ -218,7 +220,7 @@ async def retrieve_from_document(
     }
 
 
-# ── Document Summary Endpoint ────────────────────────────────────────────────
+# â”€â”€ Document Summary Endpoint â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.post("/{document_id}/summarize")
 @limiter.limit("10/minute")

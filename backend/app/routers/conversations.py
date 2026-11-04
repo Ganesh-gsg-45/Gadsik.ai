@@ -170,14 +170,17 @@ async def send_message(
         t_embed = time.perf_counter() - t_embed_start
 
         # --- Retrieve: candidate expansion (15 → filter → top 6) ---
+        # query_text is passed so keyword-overlap rescue works for exact names,
+        # dates, IDs, and technical terms that may not score well on cosine alone.
         t_retrieve_start = time.perf_counter()
         retrieved_chunks = await asyncio.to_thread(
             query_collection,
             collection_id,
             query_vec,
+            body.content,          # query_text for keyword-overlap rescue
             top_k=6,
             n_candidates=15,
-            max_distance=0.7,
+            max_distance=0.85,     # calibrated: valid answers land 0.23–0.84
         )
         t_retrieve = time.perf_counter() - t_retrieve_start
 
