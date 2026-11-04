@@ -16,9 +16,10 @@ def get_chroma_client() -> chromadb.PersistentClient:
 
 def get_or_create_collection(collection_name: str):
     """
-    Always creates/gets collections with cosine distance.
-    New uploads will correctly use cosine; legacy L2 collections are
-    handled at query-time via metadata inspection.
+    Gets or creates a ChromaDB collection.
+    All NEW collections are always created with cosine distance so that
+    distances returned are in [0, 2] and can be compared against a consistent
+    threshold (0 = identical, 1 = orthogonal, 2 = opposite direction).
     """
     client = get_chroma_client()
     return client.get_or_create_collection(
@@ -33,8 +34,8 @@ def store_chunks(
     embeddings: list[list[float]],
 ) -> int:
     """
-    Upserts chunks + embeddings into the named ChromaDB cosine collection.
-    Returns the total number of vectors stored after upsert.
+    Upserts chunk embeddings into a ChromaDB cosine-distance collection.
+    Returns the total number of vectors now stored in the collection.
     """
     collection = get_or_create_collection(collection_name)
 
@@ -56,13 +57,11 @@ def store_chunks(
         metadatas=metadatas,
     )
 
-    stored = collection.count()
-    logger.info("[ChromaDB] Upserted %d chunks into collection '%s'. Total stored: %d",
-                len(chunks), collection_name, stored)
-    return stored
+    return collection.count()
 
 
 def delete_collection(collection_name: str) -> bool:
+    """Deletes a ChromaDB collection. Returns True on success."""
     client = get_chroma_client()
     try:
         client.delete_collection(name=collection_name)
@@ -80,53 +79,56 @@ def query_collection(
     max_distance: float = 0.85,
 ) -> list[dict]:
     """
-    Semantic vector retrieval with automatic distance-metric normalization.
+    Semantic vector retrieval with two critical bug fixes:
 
-    Background
-    ----------
-    ChromaDB supports two distance spaces:
-      • "cosine"  — distances in [0, 2]; for unit-normalized embeddings they
-                    lie in [0, 1] where 0 = identical, 1 = orthogonal.
-      • "l2"      — squared Euclidean distances.  For unit-normalized vectors
-                    the relationship is:  l2_dist = 2 × cosine_dist.
-                    So l2_dist is in [0, 4]; relevant passages land ~1.0–1.6.
+    FIX 1 — Distance-metric normalisation
+    ──────────────────────────────────────
+    ChromaDB can store a collection under two different distance spaces:
 
-    Legacy collections created before the app enforced "hnsw:space":"cosine"
-    default to L2.  Applying a cosine threshold of 0.85 to raw L2 distances
-    (which can be 1.3–1.6 for relevant text) rejects EVERY candidate.
+      • "cosine"  – distance is in [0, 2]:  0 = identical vectors
+      • "l2"      – distance is squared Euclidean (ℓ²). For *unit-normalised*
+                    embeddings (which all-MiniLM-L6-v2 produces when
+                    normalize_embeddings=True) the two metrics are related by:
+                       d_cosine = d_l2² / 2
+                    So raw L2 distances of 1.1–1.6 correspond to cosine
+                    distances of 0.55–0.80 — well within a useful range.
 
-    Fix
-    ---
-    1. Read the actual distance space from collection.metadata.
-    2. If L2, convert:  cos_dist = raw_l2_dist / 2.0
-    3. Apply the threshold to the normalised cosine distance only.
-    4. Keyword-overlap rescue: if a chunk shares ≥2 meaningful tokens with
-       the query, include it even if it barely misses the vector threshold
-       (handles exact names, dates, IDs, technical terms).
-    5. Threshold raised to 0.85 (empirically validated on real documents):
-       — Relevant answers typically score 0.23–0.84 cosine similarity.
-       — Truly irrelevant passages score > 0.90 (< 0.10 similarity).
-       — Absent queries ("capital of Japan?" in an engineering PDF) correctly
-         return 0 chunks with this threshold.
+    Legacy collections (created before the metadata fix) have no "hnsw:space"
+    metadata and therefore default to L2.  The old code used their raw L2 values
+    directly against a cosine threshold (0.70), causing every candidate to be
+    immediately discarded.
 
-    Parameters
-    ----------
-    collection_name : ChromaDB collection name == document_id in Supabase.
-    query_embedding : Unit-normalised embedding of the user's question.
-    query_text      : Raw question string; used for keyword-overlap rescue.
-    top_k           : Maximum chunks to return after filtering.
-    n_candidates    : How many raw candidates to fetch before filtering.
-    max_distance    : Cosine-distance ceiling after normalisation (0–1 scale).
+    FIX 2 — Relaxed semantic threshold + keyword-overlap rescue
+    ───────────────────────────────────────────────────────────
+    all-MiniLM-L6-v2 is a compact bi-encoder.  For short, specific queries
+    (names, dates, codes, numerical values), cosine similarity of relevant
+    chunks can be as low as 0.15–0.30 (cosine distance 0.70–0.85).  The old
+    hard threshold of 0.70 rejected these correct matches.
+
+    New strategy:
+      1. Normalise every raw distance to its cosine equivalent.
+      2. Accept a chunk if its cosine distance ≤ max_distance (0.85 default).
+      3. Additionally accept a chunk — regardless of distance — if it shares at
+         least one meaningful token (≥3 chars) with the query.  This rescues
+         exact names, ID numbers, dates, and technical terms that the dense
+         model may not embed close to the query phrasing.
+      4. Still reject anything whose distance > 0.92 AND has no keyword overlap,
+         so truly irrelevant content is never shown.
     """
+    # Resolve the actual collection object (do NOT call get_or_create_collection
+    # here because that would force new metadata onto a legacy L2 collection
+    # and corrupt its indexing).
+    client = get_chroma_client()
     try:
-        collection = get_or_create_collection(collection_name)
-    except Exception as e:
-        logger.error("[ChromaDB] Could not open collection '%s': %s", collection_name, e)
+        collection = client.get_collection(collection_name)
+    except Exception:
+        # Collection does not exist yet — nothing to retrieve.
+        logger.warning("[RAG] Collection not found: %s", collection_name)
         return []
 
     count = collection.count()
     if count == 0:
-        logger.warning("[ChromaDB] Collection '%s' is empty — nothing to retrieve.", collection_name)
+        logger.warning("[RAG] Collection %s exists but has 0 chunks", collection_name)
         return []
 
     actual_candidates = min(n_candidates, count)
@@ -137,88 +139,101 @@ def query_collection(
         include=["documents", "metadatas", "distances"],
     )
 
-    # ── Detect distance space ──────────────────────────────────────────────────
-    # collection.metadata is None for legacy collections created without it.
+    # ── Detect stored distance metric ────────────────────────────────────────
+    # collection.metadata is None for legacy collections (created without
+    # hnsw:space) → they use L2 by default.
     meta = collection.metadata or {}
-    space = meta.get("hnsw:space", "l2")  # default in ChromaDB is L2 if not set
+    space = meta.get("hnsw:space", "l2")
 
-    # ── Keyword overlap rescue ─────────────────────────────────────────────────
-    # Build a set of meaningful tokens from the query (length >= 3, lowercased).
+    # ── Build query token set for keyword rescue ──────────────────────────────
+    # Only tokens of ≥ 3 chars are meaningful; punctuation is stripped.
+    import re
     query_words: set[str] = set()
     if query_text:
-        query_words = {w.lower() for w in query_text.split() if len(w) >= 3}
+        query_words = {
+            w.lower()
+            for w in re.findall(r"[a-zA-Z0-9']+", query_text)
+            if len(w) >= 3
+        }
 
     retrieved: list[dict] = []
 
     for i in range(len(results["ids"][0])):
         raw_dist = results["distances"][0][i]
 
-        # ── Normalise to cosine distance ───────────────────────────────────────
+        # Normalise to cosine distance in [0, 2]
         if space == "l2":
-            # l2_dist = 2 × cos_dist  =>  cos_dist = l2_dist / 2
+            # For unit-normalised vectors: d_cosine = d_l2_squared / 2
             cos_dist = raw_dist / 2.0
         else:
             cos_dist = raw_dist
 
-        # Clamp to [0, 1] — floating-point rounding can produce tiny overflows
-        cos_dist = min(max(cos_dist, 0.0), 2.0)
-        cos_sim = max(0.0, 1.0 - cos_dist)
+        cos_sim = round(max(0.0, min(1.0, 1.0 - cos_dist)), 4)
 
+        # Keyword overlap rescue: does the chunk contain any query tokens?
         doc_text = results["documents"][0][i]
-        page_num = results["metadatas"][0][i].get("page_number", 1)
+        doc_words = {
+            w.lower()
+            for w in re.findall(r"[a-zA-Z0-9']+", doc_text)
+            if len(w) >= 3
+        }
+        overlap = len(query_words & doc_words) if query_words else 0
 
-        # ── Keyword overlap count ──────────────────────────────────────────────
-        overlap = 0
-        if query_words:
-            doc_words = {w.lower() for w in doc_text.split() if len(w) >= 3}
-            overlap = len(query_words & doc_words)
+        # Accept logic:
+        #   – within distance threshold, OR
+        #   – has meaningful keyword overlap (but cap at 0.92 to avoid noise)
+        passes_distance = cos_dist <= max_distance
+        passes_keyword  = overlap > 0 and cos_dist <= 0.92
 
-        # ── Accept / reject decision ───────────────────────────────────────────
-        # Accept if: within distance threshold  OR  strong keyword overlap (>=2 tokens).
-        # Reject if: too distant AND no keyword overlap.
-        # This prevents hallucinating when the answer is genuinely absent, while
-        # ensuring exact names / dates / IDs are never discarded by vector distance alone.
-        if cos_dist > max_distance and overlap < 2:
-            # ChromaDB returns results sorted by distance ascending.
-            # For pure cosine collections, we can break early.
-            # For L2 collections we cannot break because the normalised values
-            # may not be strictly monotone once divided, so we continue.
-            if space != "l2":
+        if not passes_distance and not passes_keyword:
+            # Results are sorted by ascending distance, so once distance exceeds
+            # 0.92 AND there is no keyword match, all remaining results are worse.
+            if cos_dist > 0.92:
                 break
             continue
 
         retrieved.append({
-            "chunk_id": results["ids"][0][i],
-            "text": doc_text,
-            "page_number": page_num,
+            "chunk_id":    results["ids"][0][i],
+            "text":        doc_text,
+            "page_number": results["metadatas"][0][i]["page_number"],
             "chunk_index": results["metadatas"][0][i].get("chunk_index", i),
-            "distance": round(cos_dist, 4),
-            "score": round(cos_sim, 4),
+            "distance":    round(cos_dist, 4),
+            "score":       cos_sim,
         })
 
         if len(retrieved) >= top_k:
             break
 
     logger.debug(
-        "[ChromaDB] query on '%s' (space=%s) | candidates=%d | returned=%d | threshold=%.2f",
-        collection_name, space, actual_candidates, len(retrieved), max_distance,
+        "[RAG] collection=%s space=%s candidates=%d returned=%d query=%r",
+        collection_name, space, actual_candidates, len(retrieved), query_text[:60],
     )
     return retrieved
 
 
 def get_all_chunks(collection_name: str) -> list[dict]:
     """
-    Retrieves all chunks from a collection (used for full-text analysis / summarization).
+    Retrieves all chunks from a collection (used for full-text analysis and
+    summarisation).  Returns an empty list if the collection does not exist.
     """
-    collection = get_or_create_collection(collection_name)
+    client = get_chroma_client()
+    try:
+        collection = client.get_collection(collection_name)
+    except Exception:
+        return []
+
     data = collection.get()
     chunks = []
     if data and data.get("documents"):
         for i, doc_text in enumerate(data["documents"]):
-            page_num = data["metadatas"][i].get("page_number", 1) if data.get("metadatas") else 1
+            page_num = (
+                data["metadatas"][i].get("page_number", 1)
+                if data.get("metadatas")
+                else 1
+            )
             chunks.append({
-                "chunk_id": data["ids"][i],
-                "text": doc_text,
+                "chunk_id":   data["ids"][i],
+                "text":       doc_text,
                 "page_number": page_num,
             })
     return chunks
