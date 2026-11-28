@@ -9,6 +9,7 @@ import { DocumentDrawer } from './components/DocumentDrawer/DocumentDrawer';
 import { SourceInspector } from './components/SourceInspector/SourceInspector';
 import { AuthModal } from './components/Auth/AuthModal';
 import { SettingsModal } from './components/Settings/SettingsModal';
+import { StarrySky } from './components/Background/StarrySky';
 import type { CitationRef, RetrievedChunk, Document } from './types';
 import './styles/theme.css';
 import './styles/markdown.css';
@@ -77,6 +78,7 @@ function MainApp() {
 
   return (
     <div className="app-layout">
+      <StarrySky />
       {/* 1. Left Sidebar */}
       <Sidebar
         isOpen={isSidebarOpen}

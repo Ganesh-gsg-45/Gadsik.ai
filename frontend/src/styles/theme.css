@@ -1,22 +1,22 @@
 :root {
-  /* Deep charcoal & modern dark palette (Linear + ChatGPT aesthetic) */
-  --bg-main: #090a0f;
-  --bg-workspace: #0d0f16;
-  --bg-sidebar: #0f111a;
-  --bg-sidebar-hover: #171926;
-  --bg-sidebar-active: #1e2133;
-  --bg-card: #141622;
-  --bg-card-hover: #1b1e2e;
-  --bg-input: #12141f;
-  --bg-input-focus: #161928;
-  --bg-pill: rgba(255, 255, 255, 0.05);
-  --bg-pill-hover: rgba(255, 255, 255, 0.1);
+  /* Deep midnight sky & starry cosmos palette */
+  --bg-main: #060e22;
+  --bg-workspace: rgba(8, 18, 42, 0.65);
+  --bg-sidebar: rgba(5, 12, 30, 0.74);
+  --bg-sidebar-hover: rgba(20, 38, 82, 0.55);
+  --bg-sidebar-active: rgba(30, 58, 118, 0.65);
+  --bg-card: rgba(11, 24, 56, 0.62);
+  --bg-card-hover: rgba(17, 36, 80, 0.75);
+  --bg-input: rgba(8, 19, 46, 0.78);
+  --bg-input-focus: rgba(11, 26, 62, 0.88);
+  --bg-pill: rgba(186, 230, 253, 0.08);
+  --bg-pill-hover: rgba(186, 230, 253, 0.14);
 
   /* Precise border hierarchy */
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-medium: rgba(255, 255, 255, 0.13);
-  --border-strong: rgba(255, 255, 255, 0.22);
-  --border-focus: rgba(139, 92, 246, 0.55);
+  --border-subtle: rgba(148, 197, 255, 0.12);
+  --border-medium: rgba(148, 197, 255, 0.2);
+  --border-strong: rgba(148, 197, 255, 0.32);
+  --border-focus: rgba(139, 92, 246, 0.6);
 
   /* Typography */
   --text-primary: #f8fafc;

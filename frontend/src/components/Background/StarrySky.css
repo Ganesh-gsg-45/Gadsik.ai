@@ -1,0 +1,127 @@
+.starry-sky-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 0.35s ease;
+}
+
+/* Hide starry night sky in light mode */
+[data-theme="light"] .starry-sky-layer {
+  opacity: 0;
+}
+
+.sky-gradient-base {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    #030816 0%,
+    #07142e 38%,
+    #0b2149 74%,
+    #113163 100%
+  );
+}
+
+.sky-nebula-glow {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  pointer-events: none;
+}
+
+.sky-nebula-top {
+  top: -12%;
+  right: 14%;
+  width: 520px;
+  height: 420px;
+  background: radial-gradient(
+    circle,
+    rgba(56, 189, 248, 0.12) 0%,
+    rgba(99, 102, 241, 0.08) 45%,
+    transparent 75%
+  );
+}
+
+.sky-nebula-horizon {
+  bottom: -18%;
+  left: 25%;
+  width: 720px;
+  height: 360px;
+  background: radial-gradient(
+    ellipse,
+    rgba(14, 165, 233, 0.16) 0%,
+    rgba(59, 130, 246, 0.09) 50%,
+    transparent 75%
+  );
+}
+
+.stars-container {
+  position: absolute;
+  inset: 0;
+}
+
+.sky-star {
+  position: absolute;
+  border-radius: 50%;
+  animation-name: starTwinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: opacity, transform;
+}
+
+@keyframes starTwinkle {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* Subtle shooting stars */
+.shooting-star {
+  position: absolute;
+  height: 1.5px;
+  width: 110px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(186, 230, 253, 0.9), #ffffff);
+  border-radius: 999px;
+  opacity: 0;
+  transform: rotate(-28deg);
+  filter: drop-shadow(0 0 4px rgba(186, 230, 253, 0.7));
+}
+
+.shooting-star-1 {
+  top: 14%;
+  right: 18%;
+  animation: shootAcross 14s linear infinite;
+  animation-delay: 2s;
+}
+
+.shooting-star-2 {
+  top: 28%;
+  right: 42%;
+  animation: shootAcross 19s linear infinite;
+  animation-delay: 9s;
+}
+
+@keyframes shootAcross {
+  0% {
+    opacity: 0;
+    transform: translate3d(120px, -70px, 0) rotate(-28deg);
+  }
+  3% {
+    opacity: 0.95;
+  }
+  9% {
+    opacity: 0;
+    transform: translate3d(-420px, 240px, 0) rotate(-28deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-420px, 240px, 0) rotate(-28deg);
+  }
+}
