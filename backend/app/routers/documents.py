@@ -11,7 +11,8 @@ from ..db import documents as doc_repo
 from ..db import conversations as conv_repo
 from ..schemas.document import DocumentOut
 from ..storage.supabase_storage import upload_file
-from ..rag.chunking import extract_text_from_pdf, chunk_text
+from ..rag.chunking import chunk_text
+from ..rag.multimodal import extract_multimodal_pdf
 from ..rag.embeddings import embed_texts, embed_query
 from ..rag.chroma_store import store_chunks, query_collection, get_all_chunks
 from ..llm.gemini_client import generate_reply
@@ -30,7 +31,7 @@ def _run_pdf_pipeline(tmp_path: str, document_id: str):
     import time
 
     t0 = time.perf_counter()
-    pages = extract_text_from_pdf(tmp_path)
+    pages, mm_stats = extract_multimodal_pdf(tmp_path)
     if not pages:
         raise ValueError("Document contains no readable text or is a scanned image requiring OCR")
     t_extract = time.perf_counter() - t0

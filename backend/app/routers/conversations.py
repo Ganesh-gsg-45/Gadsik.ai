@@ -13,6 +13,7 @@ from ..schemas.message import MessageCreate, MessageOut
 from ..llm.gemini_client import generate_reply
 from ..rag.embeddings import embed_query
 from ..rag.chroma_store import query_collection, delete_collection as delete_chroma_collection
+from ..rag.langchain_rag import generate_rag_answer_langchain
 from ..limiter import limiter
 from pydantic import BaseModel
 from typing import Optional
@@ -200,25 +201,9 @@ async def send_message(
             )
             tokens_used = 0
         else:
-            # Build context block — include page number and similarity score
-            context_snippets = []
-            for c in retrieved_chunks:
-                score_pct = int(c.get("score", 0) * 100)
-                context_snippets.append(
-                    f"--- [Page {c['page_number']} | Relevance: {score_pct}%] ---\n{c['text']}"
-                )
-            context = "\n\n".join(context_snippets)
-
-            # RAG instructions live in the system prompt, not the user turn,
-            # so document text cannot override them via prompt injection.
-            user_prompt = (
-                f"<document_context>\n{context}\n</document_context>\n\n"
-                f"User Question: {body.content}\n\nAnswer:"
-            )
-
             t_llm_start = time.perf_counter()
             reply_text, tokens_used = await asyncio.to_thread(
-                generate_reply, user_prompt, _RAG_SYSTEM_INSTRUCTION
+                generate_rag_answer_langchain, body.content, retrieved_chunks
             )
             t_llm = time.perf_counter() - t_llm_start
 
