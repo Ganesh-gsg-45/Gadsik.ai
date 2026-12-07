@@ -206,7 +206,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
               ? "Transcribing your speech in real-time..."
               : activeDocument
               ? `Ask about "${activeDocument.filename}" (or click Voice)...`
-              : "Ask Gadsik anything, speak with Voice Assistant, or drop a PDF..."
+              : "Ask RAG Based Chatbot anything, speak with Voice Assistant, or drop a PDF..."
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -245,7 +245,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
                 type="button"
                 className={`tool-icon-btn voice-btn ${isListening ? 'active-listening' : ''}`}
                 onClick={handleToggleVoice}
-                title={isListening ? "Stop listening" : "Speak to Gadsik Voice Assistant"}
+                title={isListening ? "Stop listening" : "Speak to RAG Based Chatbot Voice Assistant"}
                 disabled={isGenerating}
               >
                 {isListening ? (
@@ -333,7 +333,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
       </div>
 
       <div className="input-disclaimer">
-        Gadsik.ai 3.0 provides grounded answers. Always verify critical facts against citations.
+        RAG Based Chatbot 3.0 provides grounded answers. Always verify critical facts against citations.
       </div>
     </div>
   );

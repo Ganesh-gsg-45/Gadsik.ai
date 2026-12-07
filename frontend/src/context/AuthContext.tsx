@@ -18,7 +18,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('gadsik_token'));
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('rag_chatbot_token'));
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +50,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (session) {
         setUser({ id: session.user.id, email: session.user.email || '' });
         setToken(session.access_token);
-        localStorage.setItem('gadsik_token', session.access_token);
+        localStorage.setItem('rag_chatbot_token', session.access_token);
       }
     } catch (err: any) {
       setError(err.message || 'Failed to authenticate test account');
@@ -66,7 +66,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (session && !sessionError) {
         setUser({ id: session.user.id, email: session.user.email || '' });
         setToken(session.access_token);
-        localStorage.setItem('gadsik_token', session.access_token);
+        localStorage.setItem('rag_chatbot_token', session.access_token);
       } else if (
         import.meta.env.DEV &&
         import.meta.env.VITE_TEST_USER_EMAIL &&
@@ -82,11 +82,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (session) {
         setUser({ id: session.user.id, email: session.user.email || '' });
         setToken(session.access_token);
-        localStorage.setItem('gadsik_token', session.access_token);
+        localStorage.setItem('rag_chatbot_token', session.access_token);
       } else {
         setUser(null);
         setToken(null);
-        localStorage.removeItem('gadsik_token');
+        localStorage.removeItem('rag_chatbot_token');
       }
     });
 
@@ -105,7 +105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.session) {
         setUser({ id: data.session.user.id, email: data.session.user.email || '' });
         setToken(data.session.access_token);
-        localStorage.setItem('gadsik_token', data.session.access_token);
+        localStorage.setItem('rag_chatbot_token', data.session.access_token);
       }
     } catch (err: any) {
       setError(err.message || 'Failed to sign in');
@@ -127,7 +127,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.session) {
         setUser({ id: data.session.user.id, email: data.session.user.email || '' });
         setToken(data.session.access_token);
-        localStorage.setItem('gadsik_token', data.session.access_token);
+        localStorage.setItem('rag_chatbot_token', data.session.access_token);
       }
     } catch (err: any) {
       setError(err.message || 'Failed to sign up');
@@ -143,7 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await supabase.auth.signOut();
       setUser(null);
       setToken(null);
-      localStorage.removeItem('gadsik_token');
+      localStorage.removeItem('rag_chatbot_token');
     } catch (err: any) {
       setError(err.message || 'Failed to sign out');
     } finally {

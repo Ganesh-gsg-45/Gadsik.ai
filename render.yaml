@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: gadsik-api
+    name: rag-based-chatbot-api
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt

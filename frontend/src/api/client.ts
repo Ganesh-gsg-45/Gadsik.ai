@@ -5,7 +5,7 @@ export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:80
 
 class ApiClient {
   private async fetchWithAuth(url: string, options: RequestInit = {}, token?: string | null): Promise<Response> {
-    let activeToken = token || localStorage.getItem('gadsik_token');
+    let activeToken = token || localStorage.getItem('rag_chatbot_token');
     const headers = new Headers(options.headers || {});
     if (activeToken) {
       headers.set('Authorization', `Bearer ${activeToken}`);
@@ -20,7 +20,7 @@ class ApiClient {
         const { data, error } = await supabase.auth.refreshSession();
         if (!error && data.session) {
           activeToken = data.session.access_token;
-          localStorage.setItem('gadsik_token', activeToken);
+          localStorage.setItem('rag_chatbot_token', activeToken);
           headers.set('Authorization', `Bearer ${activeToken}`);
           options.headers = headers;
           res = await fetch(url, options);

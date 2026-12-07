@@ -24,7 +24,7 @@ def generate_reply(prompt: str, system_instruction: str | None = None) -> tuple[
     """
     time_ctx = get_current_time_context()
     base_system = (
-        f"You are Gadsik.ai, an intelligent, modern AI assistant.\n"
+        f"You are RAG Based Chatbot, an intelligent, modern AI assistant.\n"
         f"Current real-world date and time: {time_ctx}.\n"
         f"When asked about the current time, date, day of the week, or timezone, provide exact and accurate information using this timestamp."
     )

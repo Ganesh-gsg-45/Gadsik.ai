@@ -1,4 +1,4 @@
-# Gadsik.ai — Intelligent Document RAG Assistant
+# RAG Based Chatbot — Intelligent Document RAG Assistant
 
 A high-performance, citation-backed **Retrieval-Augmented Generation (RAG)** platform designed to parse, index, search, and answer complex questions from any document or technical PDF.
 

@@ -27,7 +27,7 @@ async def lifespan(app: FastAPI):
     yield
     await disconnect_db()
 
-app = FastAPI(title="Gadsik.ai API", lifespan=lifespan)
+app = FastAPI(title="RAG Based Chatbot API", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -66,7 +66,7 @@ app.include_router(documents.router)
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "service": "gadsik.ai"}
+    return {"status": "ok", "service": "rag-based-chatbot"}
 
 @app.get("/health/db")
 async def health_check_db():

@@ -11,7 +11,7 @@ from ..llm.gemini_client import generate_reply as gemini_generate_reply, get_cur
 logger = logging.getLogger(__name__)
 
 _RAG_SYSTEM_PROMPT = """\
-You are Gadsik.ai, a precise, citation-aware Multimodal RAG Document Assistant.
+You are RAG Based Chatbot, a precise, citation-aware Multimodal RAG Document Assistant.
 Current real-world date and time: {time_context}.
 
 Answer the user's question using ONLY the information inside <document_context>.

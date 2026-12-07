@@ -8,7 +8,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 if __name__ == "__main__":
     import uvicorn
-    print(f"[Gadsik.ai] Starting Backend from {BACKEND_DIR}...")
+    print(f"[RAG Based Chatbot] Starting Backend from {BACKEND_DIR}...")
     uvicorn.run(
         "app.main:app",
         host="127.0.0.1",

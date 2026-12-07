@@ -220,7 +220,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="brand-icon">
             <Sparkles size={16} />
           </div>
-          <span className="brand-name">Gadsik.ai</span>
+          <span className="brand-name">RAG Based Chatbot</span>
           <span className="brand-badge">3.0 PRO</span>
         </div>
 

@@ -50,12 +50,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           <div className="auth-logo-icon">
             <img
               src="/logo.png"
-              alt="Gadsik.ai"
+              alt="RAG Based Chatbot"
               style={{ width: '64px', height: '64px', objectFit: 'contain', borderRadius: '12px' }}
             />
           </div>
           <div className="auth-title">
-            {isSignUp ? 'Create your account' : 'Welcome to Gadsik.ai'}
+            {isSignUp ? 'Create your account' : 'Welcome to RAG Based Chatbot'}
           </div>
           <div className="auth-subtitle">
             Sign in with Supabase Authentication to sync chats & documents

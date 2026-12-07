@@ -144,7 +144,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ onSelectPrompt, onOpenDo
       <div className="empty-hero-header">
         <div className="empty-brand-badge">
           <Sparkles size={13} />
-          <span>Gadsik.ai 3.0 Workspace</span>
+          <span>RAG Based Chatbot 3.0 Workspace</span>
         </div>
 
         <h1 className="empty-title">

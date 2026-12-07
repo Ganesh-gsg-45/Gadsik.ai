@@ -139,7 +139,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {/* Author & Timestamp Header */}
         <div className="message-meta-header">
           <span className="author-name">
-            {isAssistant ? 'Gadsik.ai' : user?.email ? user.email.split('@')[0] : 'You'}
+            {isAssistant ? 'RAG Based Chatbot' : user?.email ? user.email.split('@')[0] : 'You'}
           </span>
           {formattedTime && <span className="message-timestamp">{formattedTime}</span>}
         </div>
@@ -284,7 +284,7 @@ export const ThinkingMessage: React.FC = () => {
       </div>
       <div className="message-body">
         <div className="message-meta-header">
-          <span className="author-name">Gadsik.ai</span>
+          <span className="author-name">RAG Based Chatbot</span>
         </div>
         <div className="thinking-indicator">
           <div className="thinking-dots">
