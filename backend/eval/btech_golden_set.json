@@ -1,0 +1,37 @@
+[
+  {
+    "id": "dbms-bcnf",
+    "subject": "DBMS",
+    "question": "What is BCNF and how does it eliminate functional dependency redundancy?",
+    "expected_keywords": ["bcnf", "boyce-codd", "functional dependencies"],
+    "expected_pages": [2]
+  },
+  {
+    "id": "os-deadlock",
+    "subject": "OS",
+    "question": "Explain the four Coffman conditions for deadlock.",
+    "expected_keywords": ["deadlock", "coffman", "mutual exclusion"],
+    "expected_pages": [3]
+  },
+  {
+    "id": "daa-bellman",
+    "subject": "DAA",
+    "question": "Which algorithm handles negative edge weights in shortest paths?",
+    "expected_keywords": ["bellman-ford", "negative", "weights"],
+    "expected_pages": [5]
+  },
+  {
+    "id": "dl-kmap",
+    "subject": "Digital Logic",
+    "question": "How is K-map used to simplify Boolean expressions?",
+    "expected_keywords": ["k-map", "karnaugh", "boolean"],
+    "expected_pages": [4]
+  },
+  {
+    "id": "cn-tcp",
+    "subject": "CN",
+    "question": "Describe the TCP three-way handshake steps.",
+    "expected_keywords": ["tcp", "syn", "ack"],
+    "expected_pages": [6]
+  }
+]

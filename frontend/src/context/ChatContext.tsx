@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../api/client';
-import type { Conversation, Document, Message } from '../types';
+import type { Conversation, Document, Message, StudyMode } from '../types';
 import { useAuth } from './AuthContext';
 
 interface ChatContextType {
@@ -10,6 +10,9 @@ interface ChatContextType {
   messages: Message[];
   documents: Document[];
   activeDocument: Document | null;
+  selectedDocuments: Document[];
+  studyMode: StudyMode;
+  setStudyMode: (mode: StudyMode) => void;
   isGenerating: boolean;
   isUploading: boolean;
   searchQuery: string;
@@ -22,8 +25,11 @@ interface ChatContextType {
   deleteConversation: (id: string) => Promise<void>;
   uploadDocument: (file: File) => Promise<Document | null>;
   setActiveDocument: (doc: Document | null) => void;
+  toggleDocumentSelection: (doc: Document) => void;
   refreshConversations: () => Promise<void>;
 }
+
+const MAX_SELECTED_DOCS = 5;
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
@@ -33,8 +39,35 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [documents, setDocuments] = useState<Document[]>([]);
-  const [activeDocument, setActiveDocument] = useState<Document | null>(null);
+  const [selectedDocuments, setSelectedDocuments] = useState<Document[]>([]);
+  const [studyMode, setStudyMode] = useState<StudyMode>('normal');
+  const [activeDocument, setActiveDocumentState] = useState<Document | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+
+  const setActiveDocument = useCallback((doc: Document | null) => {
+    setActiveDocumentState(doc);
+    if (!doc) {
+      setSelectedDocuments([]);
+    } else {
+      setSelectedDocuments((prev) => {
+        if (prev.some((d) => d.id === doc.id)) return prev;
+        return [doc, ...prev].slice(0, MAX_SELECTED_DOCS);
+      });
+    }
+  }, []);
+
+  const toggleDocumentSelection = useCallback((doc: Document) => {
+    setSelectedDocuments((prev) => {
+      const exists = prev.some((d) => d.id === doc.id);
+      const next = exists
+        ? prev.filter((d) => d.id !== doc.id)
+        : prev.length >= MAX_SELECTED_DOCS
+        ? prev
+        : [...prev, doc];
+      setActiveDocumentState(next[0] || null);
+      return next;
+    });
+  }, []);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [backendHealthy, setBackendHealthy] = useState<boolean>(false);
@@ -109,14 +142,16 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setMessages(fetchedMessages);
       setDocuments(fetchedDocs);
-      // Prefer an already-ready document; fall back to processing so the chip
+      // Prefer already-ready documents; fall back to processing so the chip
       // still shows while the pipeline finishes.
-      const readyDoc =
-        fetchedDocs.find((d) => d.status === 'ready') ||
+      const readyDocs = fetchedDocs.filter((d) => d.status === 'ready');
+      const fallbackDoc =
+        readyDocs[0] ||
         fetchedDocs.find((d) => d.status === 'processing') ||
         fetchedDocs[0] ||
         null;
-      setActiveDocument(readyDoc);
+      setSelectedDocuments(readyDocs.length > 0 ? readyDocs.slice(0, MAX_SELECTED_DOCS) : fallbackDoc ? [fallbackDoc] : []);
+      setActiveDocumentState(fallbackDoc);
     } catch (err) {
       if (selectRequestIdRef.current === requestId) {
         console.error('Failed to load conversation details:', err);
@@ -171,13 +206,26 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       attempts += 1;
       try {
         const doc = await api.getDocument(token, documentId);
-        setDocuments((prev) => prev.map((d) => (d.id === documentId ? doc : d)));
+        // Guard against cross-conversation leakage (F3): only update UI state
+        // when the user is still viewing the document's own conversation.
+        const sameConversation =
+          !doc.conversation_id || doc.conversation_id === activeConversationIdRef.current;
+
+        if (sameConversation) {
+          setDocuments((prev) => prev.map((d) => (d.id === documentId ? doc : d)));
+        }
 
         if (doc.status === 'ready' || doc.status === 'failed' || attempts >= maxAttempts) {
           clearInterval(interval);
           pollingIntervalsRef.current.delete(documentId);
-          if (doc.status === 'ready' && activeConversationIdRef.current) {
-            setActiveDocument(doc);
+          if (doc.status === 'ready' && sameConversation) {
+            setSelectedDocuments((prev) => {
+              if (prev.some((d) => d.id === doc.id)) {
+                return prev.map((d) => (d.id === doc.id ? doc : d));
+              }
+              return prev.length >= MAX_SELECTED_DOCS ? prev : [...prev, doc];
+            });
+            setActiveDocumentState((curr) => curr || doc);
           }
         }
       } catch (err) {
@@ -252,12 +300,24 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       setMessages((prev) => [...prev, optimisticMsg]);
 
+      // Send only READY documents so a still-processing or failed PDF never
+      // blocks chat with HTTP 400 ("Document is not ready yet").
+      const readySelectedIds = selectedDocuments
+        .filter((d) => d.status === 'ready')
+        .map((d) => d.id);
+      const fallbackSingleId =
+        readySelectedIds.length === 0 && activeDocument?.status === 'ready'
+          ? activeDocument.id
+          : null;
+
       // Call API
       const assistantMsg = await api.sendMessage(
         token,
         convId,
         content,
-        activeDocument?.id || null
+        fallbackSingleId,
+        readySelectedIds.length > 0 ? readySelectedIds : null,
+        studyMode
       );
 
       // Only update messages if user is still viewing the same conversation.
@@ -300,6 +360,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         messages,
         documents,
         activeDocument,
+        selectedDocuments,
+        studyMode,
+        setStudyMode,
         isGenerating,
         isUploading,
         searchQuery,
@@ -312,6 +375,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         deleteConversation,
         uploadDocument,
         setActiveDocument,
+        toggleDocumentSelection,
         refreshConversations,
       }}
     >

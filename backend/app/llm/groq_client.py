@@ -3,7 +3,7 @@ from ..config import settings
 
 client = Groq(api_key=settings.GROQ_API_KEY)
 
-def generate_reply(prompt: str, model: str = "llama3-8b-8192", system_instruction: str | None = None) -> tuple[str, int]:
+def generate_reply(prompt: str, model: str = "llama-3.1-8b-instant", system_instruction: str | None = None) -> tuple[str, int]:
     """
     Call Groq API for ultra-fast response times with optional system instruction.
     Returns (reply_text, tokens_used).

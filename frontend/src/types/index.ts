@@ -17,6 +17,8 @@ export interface RetrievedChunk {
   page_number: number;
   distance: number;
   score?: number;
+  document_id?: string;
+  document_name?: string;
 }
 
 export interface Message {
@@ -58,6 +60,19 @@ export interface DocumentSummaryResult {
   filename: string;
   summary: string;
   tokens_used: number;
+  truncated?: boolean;
+  chars_analyzed?: number;
+  total_chars?: number;
+}
+
+export type StudyMode = 'normal' | '2marks' | '5marks' | '10marks' | 'quiz';
+
+export interface PYQAnalysisResult {
+  analysis: string;
+  tokens_used: number;
+  syllabus_filename: string | null;
+  pyq_filenames: string[];
+  truncated: boolean;
 }
 
 export interface CitationRef {

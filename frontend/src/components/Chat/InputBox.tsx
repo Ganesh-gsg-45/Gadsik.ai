@@ -16,7 +16,16 @@ import {
 import { useChat } from '../../context/ChatContext';
 import { useVoice } from '../../context/VoiceContext';
 import { useToast } from '../../context/ToastContext';
+import type { StudyMode } from '../../types';
 import './InputBox.css';
+
+const STUDY_MODE_OPTIONS: { value: StudyMode; label: string; title: string }[] = [
+  { value: 'normal', label: 'Normal', title: 'Standard citation-backed answer' },
+  { value: '2marks', label: '2M', title: '2-Mark Exam Answer (crisp definition + bullets)' },
+  { value: '5marks', label: '5M', title: '5-Mark Exam Answer (structured short answer)' },
+  { value: '10marks', label: '10M', title: '10-Mark Exam Answer (detailed long answer)' },
+  { value: 'quiz', label: 'Quiz', title: 'Active Study Mode (3 MCQs + 2 Viva questions)' },
+];
 
 interface InputBoxProps {
   initialValue?: string;
@@ -32,6 +41,8 @@ export const InputBox: React.FC<InputBoxProps> = ({
   const {
     activeDocument,
     setActiveDocument,
+    studyMode,
+    setStudyMode,
     uploadDocument,
     isUploading,
     isGenerating,
@@ -146,7 +157,11 @@ export const InputBox: React.FC<InputBoxProps> = ({
               <FileText size={13} />
               <span className="doc-chip-filename">{activeDocument.filename}</span>
               <span className={`doc-status-badge ${activeDocument.status}`}>
-                {activeDocument.status === 'ready' ? 'Ready ✓' : 'Processing...'}
+                {activeDocument.status === 'ready'
+                  ? 'Ready ✓'
+                  : activeDocument.status === 'failed'
+                  ? 'Failed'
+                  : 'Indexing...'}
               </span>
             </div>
             <button
@@ -266,6 +281,22 @@ export const InputBox: React.FC<InputBoxProps> = ({
               <Globe size={13} />
               <span>Deep Search</span>
             </button>
+
+            {/* BTech Exam / Active Study Mode Selector */}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', marginLeft: '4px' }}>
+              {STUDY_MODE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`tool-icon-btn ${studyMode === opt.value ? 'active' : ''}`}
+                  onClick={() => setStudyMode(opt.value)}
+                  title={opt.title}
+                  style={{ padding: '4px 7px', fontSize: '11px' }}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="toolbar-right">

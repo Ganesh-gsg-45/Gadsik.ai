@@ -2,6 +2,7 @@ import base64
 import io
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,27 @@ MIN_IMAGE_WIDTH = 120
 MIN_IMAGE_HEIGHT = 120
 MAX_IMAGES_PER_PDF = 12
 MAX_IMAGE_DIM = 1024
+
+# OCR fallback for scanned / handwritten PDF pages
+MIN_TEXT_CHARS_FOR_OCR = 40
+MAX_OCR_PAGES = 15
+OCR_RENDER_DPI = 150
+
+# Adaptive fast-ingest threshold: PDFs larger than this skip slow upfront
+# table scanning and upfront VLM calls, tagging pages with `has_images` so
+# Stage 4 Conditional Visual RAG renders cited pages on demand instead.
+FAST_MODE_PAGE_THRESHOLD = 40
+VLM_MAX_WORKERS = 4
+
+_gemini_client = None
+
+
+def _get_gemini_client():
+    """Lazily creates and reuses a singleton Gemini client across all images/pages."""
+    global _gemini_client
+    if _gemini_client is None and getattr(settings, "GEMINI_API_KEY", None):
+        _gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+    return _gemini_client
 
 
 def _resize_and_encode_image(image_bytes: bytes) -> tuple[str, bytes] | None:
@@ -57,9 +79,9 @@ def _resize_and_encode_image(image_bytes: bytes) -> tuple[str, bytes] | None:
 
 def summarize_image_with_vlm(b64_str: str, jpeg_bytes: bytes, page_number: int) -> str:
     """
-    Uses a Vision-Language Model (VLM) to summarize charts, diagrams, and figures.
-    Tries Groq VLM via LangChain first; falls back to Gemini 2.5 Flash Vision if
-    the configured Groq model does not accept image_url inputs.
+    Uses Gemini 2.5 Flash Vision (reusing singleton client) to summarize charts,
+    diagrams, and figures directly — avoids slow failing Groq VLM probes on
+    every image during PDF ingestion. Falls back to Groq only if Gemini is absent.
     """
     prompt_text = (
         f"This image was extracted from Page {page_number} of a PDF document. "
@@ -68,14 +90,31 @@ def summarize_image_with_vlm(b64_str: str, jpeg_bytes: bytes, page_number: int) 
         "If it is purely a decorative logo or blank graphic, reply with 'DECORATIVE'."
     )
 
-    # 1. Try Groq via LangChain (Qwen / multimodal endpoint)
+    # 1. Primary: Gemini Vision (fast singleton client)
+    client = _get_gemini_client()
+    if client is not None:
+        try:
+            resp = client.models.generate_content(
+                model=settings.VISION_MODEL,
+                contents=[
+                    types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
+                    prompt_text,
+                ],
+            )
+            text = (resp.text or "").strip()
+            return "" if (not text or text.upper().startswith("DECORATIVE")) else text
+        except Exception as e:
+            logger.warning("[Multimodal] Gemini Vision failed on page %d: %s", page_number, e)
+
+    # 2. Fallback: Groq VLM via LangChain only if Gemini is unavailable
     if getattr(settings, "GROQ_API_KEY", None):
         try:
             vlm = ChatGroq(
                 api_key=settings.GROQ_API_KEY,
-                model="qwen/qwen3.8-27b",
+                model=settings.GROQ_VISION_MODEL,
                 temperature=0.2,
                 max_tokens=400,
+                timeout=15,
             )
             msg = HumanMessage(
                 content=[
@@ -91,26 +130,48 @@ def summarize_image_with_vlm(b64_str: str, jpeg_bytes: bytes, page_number: int) 
             if text:
                 return "" if text.upper().startswith("DECORATIVE") else text
         except Exception as e:
-            logger.debug("[Multimodal] Groq VLM unavailable (%s), using Gemini Vision.", e)
-
-    # 2. Gemini 2.5 Flash Vision fallback
-    if getattr(settings, "GEMINI_API_KEY", None):
-        try:
-            client = genai.Client(api_key=settings.GEMINI_API_KEY)
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=[
-                    types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
-                    prompt_text,
-                ],
-            )
-            text = (resp.text or "").strip()
-            if text and not text.upper().startswith("DECORATIVE"):
-                return text
-        except Exception as e:
-            logger.warning("[Multimodal] Gemini Vision fallback failed on page %d: %s", page_number, e)
+            logger.debug("[Multimodal] Groq VLM unavailable (%s).", e)
 
     return ""
+
+
+def _ocr_page_with_vlm(page: fitz.Page, page_number: int) -> str:
+    """
+    Renders a scanned or handwritten PDF page to JPEG and runs Gemini Vision OCR
+    so college scanned notes and derivations are indexed instead of failing ingestion.
+    """
+    client = _get_gemini_client()
+    if client is None:
+        return ""
+
+    try:
+        pix = page.get_pixmap(dpi=OCR_RENDER_DPI, alpha=False)
+        img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
+        if max(img.size) > MAX_IMAGE_DIM:
+            img.thumbnail((MAX_IMAGE_DIM, MAX_IMAGE_DIM), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        jpeg_bytes = buf.getvalue()
+
+        prompt_text = (
+            f"Transcribe all readable text, headings, formulas (in LaTeX where helpful), "
+            f"tables, and brief diagram labels from this scanned Page {page_number}. "
+            "If the page is completely blank, reply with 'BLANK'."
+        )
+        resp = client.models.generate_content(
+            model=settings.VISION_MODEL,
+            contents=[
+                types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
+                prompt_text,
+            ],
+        )
+        text = (resp.text or "").strip()
+        if not text or text.upper().startswith("BLANK"):
+            return ""
+        return text
+    except Exception as e:
+        logger.warning("[Multimodal] OCR fallback failed on page %d: %s", page_number, e)
+        return ""
 
 
 def _clean_text(raw_text: str) -> str:
@@ -133,15 +194,30 @@ def extract_multimodal_pdf(pdf_path: str) -> tuple[list[dict[str, Any]], dict[st
         raise FileNotFoundError(f"PDF file not found at: {pdf_path}")
 
     doc = fitz.open(str(path))
+    total_pages = len(doc)
+    fast_mode = total_pages > FAST_MODE_PAGE_THRESHOLD
+    if fast_mode:
+        logger.info(
+            "[Multimodal] Fast-ingest mode enabled for large PDF (%d pages > %d); "
+            "skipping upfront table/VLM scans (Stage 4 renders visuals on demand).",
+            total_pages,
+            FAST_MODE_PAGE_THRESHOLD,
+        )
+
     records: list[dict[str, Any]] = []
-    images_processed = 0
+    pending_images: list[tuple[int, str, bytes]] = []
+    visual_image_pages: set[int] = set()
+    ocr_pages_processed = 0
     seen_xrefs: set[int] = set()
 
     try:
         for page_idx, page in enumerate(doc):
             page_num = page_idx + 1
 
-            # 1. Extract plain text via PyMuPDF
+            if fast_mode and page_num % 50 == 0:
+                print(f"[Multimodal] Extracting text: {page_num}/{total_pages} pages...")
+
+            # 1. Extract plain text via PyMuPDF (very fast C++ engine)
             page_text = _clean_text(page.get_text("text"))
             if page_text:
                 records.append({
@@ -151,13 +227,38 @@ def extract_multimodal_pdf(pdf_path: str) -> tuple[list[dict[str, Any]], dict[st
                     "char_count": len(page_text),
                 })
 
-            # 2. Extract structured tables via PyMuPDF + Pandas
+            # 1b. OCR fallback for scanned / handwritten pages with sparse text
+            if (
+                len(page_text) < MIN_TEXT_CHARS_FOR_OCR
+                and ocr_pages_processed < MAX_OCR_PAGES
+            ):
+                ocr_text = _ocr_page_with_vlm(page, page_num)
+                if ocr_text:
+                    ocr_pages_processed += 1
+                    ocr_block = f"[OCR Page {page_num}]:\n{ocr_text}"
+                    records.append({
+                        "page_number": page_num,
+                        "element_type": "ocr",
+                        "content": ocr_block,
+                        "char_count": len(ocr_block),
+                    })
+
+            # Fast path for large textbooks: only flag pages that contain images
+            # so Stage 4 renders them on demand when the student asks visual Qs.
+            if fast_mode:
+                try:
+                    if page.get_images(full=False):
+                        visual_image_pages.add(page_num)
+                except Exception:
+                    pass
+                continue
+
+            # 2. Extract structured tables via PyMuPDF + Pandas (small/medium PDFs)
             try:
                 tables = page.find_tables()
                 for t_idx, table in enumerate(tables.tables):
                     df_table = table.to_pandas()
                     if not df_table.empty and df_table.shape[0] >= 1 and df_table.shape[1] >= 2:
-                        # Clean newlines inside table cells
                         df_table = df_table.fillna("").astype(str).map(
                             lambda v: re.sub(r"\s+", " ", v).strip()
                         )
@@ -172,15 +273,16 @@ def extract_multimodal_pdf(pdf_path: str) -> tuple[list[dict[str, Any]], dict[st
             except Exception as e:
                 logger.debug("[Multimodal] Table extraction skipped on page %d: %s", page_num, e)
 
-            # 3. Extract embedded images/charts via PyMuPDF + Pillow + VLM
-            if images_processed < MAX_IMAGES_PER_PDF:
+            # 3. Collect embedded images/charts for parallel VLM summarization
+            if len(pending_images) < MAX_IMAGES_PER_PDF:
                 for img_info in page.get_images(full=True):
-                    if images_processed >= MAX_IMAGES_PER_PDF:
+                    if len(pending_images) >= MAX_IMAGES_PER_PDF:
                         break
                     xref = img_info[0]
                     if xref in seen_xrefs:
                         continue
                     seen_xrefs.add(xref)
+                    visual_image_pages.add(page_num)
 
                     try:
                         base_img = doc.extract_image(xref)
@@ -193,24 +295,37 @@ def extract_multimodal_pdf(pdf_path: str) -> tuple[list[dict[str, Any]], dict[st
                             continue
 
                         b64_str, jpeg_bytes = encoded
-                        summary = summarize_image_with_vlm(b64_str, jpeg_bytes, page_num)
-                        images_processed += 1
-
-                        if summary:
-                            vis_block = f"[Visual / Chart Summary on Page {page_num}]: {summary}"
-                            records.append({
-                                "page_number": page_num,
-                                "element_type": "image_summary",
-                                "content": vis_block,
-                                "char_count": len(vis_block),
-                            })
+                        pending_images.append((page_num, b64_str, jpeg_bytes))
                     except Exception as e:
                         logger.debug("[Multimodal] Image xref=%s skipped: %s", xref, e)
     finally:
         doc.close()
 
+    # 3b. Run collected VLM image summaries in parallel (up to 4x faster)
+    if pending_images:
+        def _summarize_one(item: tuple[int, str, bytes]) -> tuple[int, str]:
+            pno, b64_s, jpg_b = item
+            return pno, summarize_image_with_vlm(b64_s, jpg_b, pno)
+
+        with ThreadPoolExecutor(max_workers=VLM_MAX_WORKERS) as pool:
+            for pno, summary in pool.map(_summarize_one, pending_images):
+                if summary:
+                    vis_block = f"[Visual / Chart Summary on Page {pno}]: {summary}"
+                    records.append({
+                        "page_number": pno,
+                        "element_type": "image_summary",
+                        "content": vis_block,
+                        "char_count": len(vis_block),
+                    })
+
     if not records:
-        return [], {"pages": 0, "text_blocks": 0, "tables": 0, "images_summarized": 0}
+        return [], {
+            "pages": 0,
+            "text_blocks": 0,
+            "tables": 0,
+            "images_summarized": 0,
+            "ocr_pages": 0,
+        }
 
     # Organize all extracted elements in a Pandas DataFrame
     df = pd.DataFrame(records)
@@ -219,19 +334,25 @@ def extract_multimodal_pdf(pdf_path: str) -> tuple[list[dict[str, Any]], dict[st
         "text_blocks": int((df["element_type"] == "text").sum()),
         "tables": int((df["element_type"] == "table").sum()),
         "images_summarized": int((df["element_type"] == "image_summary").sum()),
+        "ocr_pages": int((df["element_type"] == "ocr").sum()),
     }
     logger.info(
         "[Multimodal] Extracted DataFrame: %d rows | stats=%s",
         len(df), stats,
     )
 
-    # Group back per page in document order for sentence-aware chunking
+    # Group back per page in document order with visual metadata flags (Stage 4 ready)
     pages_for_chunking: list[dict[str, Any]] = []
     for page_num, group in df.groupby("page_number", sort=True):
         combined_text = "\n\n".join(group["content"].tolist())
+        element_types = set(group["element_type"].tolist())
+        p_num = int(page_num)
         pages_for_chunking.append({
-            "page_number": int(page_num),
+            "page_number": p_num,
             "text": combined_text,
+            "has_images": ("image_summary" in element_types) or (p_num in visual_image_pages),
+            "has_tables": "table" in element_types,
+            "is_ocr": "ocr" in element_types,
         })
 
     return pages_for_chunking, stats

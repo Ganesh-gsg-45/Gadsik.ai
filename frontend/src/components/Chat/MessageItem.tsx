@@ -161,18 +161,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 <div className="citation-pills-row">
                   {retrievedSources.map((chunk, idx) => (
                     <button
-                      key={idx}
+                      key={chunk.chunk_id || idx}
                       className="citation-pill-btn"
                       onClick={() =>
                         onCitationClick({
                           pageNumber: chunk.page_number,
                           snippet: chunk.text.slice(0, 180),
                           score: chunk.score,
+                          documentName: chunk.document_name,
                         })
                       }
-                      title={`Inspect Page ${chunk.page_number} source passage`}
+                      title={`Inspect ${chunk.document_name ? `${chunk.document_name}, ` : ''}Page ${chunk.page_number} source passage`}
                     >
-                      <span>Page {chunk.page_number}</span>
+                      <span>
+                        {chunk.document_name ? `${chunk.document_name} · ` : ''}Page {chunk.page_number}
+                      </span>
                       {chunk.score && (
                         <span className="pill-score">{Math.round(chunk.score * 100)}%</span>
                       )}

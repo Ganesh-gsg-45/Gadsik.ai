@@ -1,7 +1,7 @@
-import type { Conversation, Document, Message, RetrievalResponse, DocumentSummaryResult } from '../types';
+import type { Conversation, Document, Message, RetrievalResponse, DocumentSummaryResult, PYQAnalysisResult, StudyMode } from '../types';
 import { supabase } from './supabase';
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
 class ApiClient {
   private async fetchWithAuth(url: string, options: RequestInit = {}, token?: string | null): Promise<Response> {
@@ -118,7 +118,9 @@ class ApiClient {
     token: string,
     conversationId: string,
     content: string,
-    documentId?: string | null
+    documentId?: string | null,
+    documentIds?: string[] | null,
+    studyMode: StudyMode = 'normal'
   ): Promise<Message> {
     const res = await this.fetchWithAuth(
       `${API_BASE_URL}/conversations/${conversationId}/messages`,
@@ -128,6 +130,8 @@ class ApiClient {
         body: JSON.stringify({
           content,
           document_id: documentId || null,
+          document_ids: documentIds && documentIds.length > 0 ? documentIds : null,
+          study_mode: studyMode,
         }),
       },
       token
@@ -207,6 +211,30 @@ class ApiClient {
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: res.statusText }));
       throw new Error(err.detail || 'Failed to summarize document');
+    }
+    return res.json();
+  }
+
+  async analyzePYQ(
+    token: string,
+    pyqDocumentIds: string[],
+    syllabusDocumentId?: string | null
+  ): Promise<PYQAnalysisResult> {
+    const res = await this.fetchWithAuth(
+      `${API_BASE_URL}/documents/analyze-pyq`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          syllabus_document_id: syllabusDocumentId || null,
+          pyq_document_ids: pyqDocumentIds,
+        }),
+      },
+      token
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(err.detail || 'Failed to analyze PYQ documents');
     }
     return res.json();
   }

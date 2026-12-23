@@ -110,7 +110,13 @@ export const SourceInspector: React.FC<SourceInspectorProps> = ({
             ) : (
               <div className="chunks-list">
                 {latestRetrievedChunks.map((chunk, index) => {
-                  const isMatchingCitation = activeCitation?.pageNumber === chunk.page_number;
+                  const chunkDocName = chunk.document_name || activeDocument?.filename;
+                  const samePage = activeCitation?.pageNumber === chunk.page_number;
+                  const sameDoc =
+                    !activeCitation?.documentName ||
+                    !chunkDocName ||
+                    activeCitation.documentName === chunkDocName;
+                  const isMatchingCitation = samePage && sameDoc;
                   const relevanceScore = chunk.score ? Math.round(chunk.score * 100) : null;
 
                   return (
@@ -135,10 +141,10 @@ export const SourceInspector: React.FC<SourceInspectorProps> = ({
                         {chunk.text}
                       </div>
 
-                      {activeDocument && (
+                      {chunkDocName && (
                         <div className="chunk-footer">
                           <FileText size={11} />
-                          <span className="chunk-doc-title">{activeDocument.filename}</span>
+                          <span className="chunk-doc-title">{chunkDocName}</span>
                         </div>
                       )}
                     </div>

@@ -36,16 +36,18 @@ async def list_messages(
     conversation_id: str,
     limit: int = 50,
 ) -> list[dict]:
-    """Fetch the most recent `limit` messages for a conversation (oldest first)."""
+    """Fetch the most recent `limit` messages for a conversation (returned oldest first)."""
     res = await asyncio.to_thread(
         lambda: client.table("messages")
         .select("id, conversation_id, role, content, tool_calls, tool_results, created_at")
         .eq("conversation_id", str(conversation_id))
-        .order("created_at", desc=False)
+        .order("created_at", desc=True)
         .limit(limit)
         .execute()
     )
-    return res.data or []
+    rows = res.data or []
+    rows.reverse()
+    return rows
 
 
 async def get_messages(

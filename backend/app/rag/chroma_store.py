@@ -1,6 +1,12 @@
 import logging
 import chromadb
 from ..config import settings
+from .hybrid_search import (
+    get_cached_bm25_index,
+    get_or_build_bm25_index,
+    invalidate_bm25_cache,
+    reciprocal_rank_fusion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,19 +56,34 @@ def store_chunks(
         for i, chunk in enumerate(chunks)
     ]
 
-    collection.upsert(
-        ids=ids,
-        embeddings=embeddings,
-        documents=texts,
-        metadatas=metadatas,
-    )
+    _UPSERT_BATCH = 500
+    for start in range(0, len(ids), _UPSERT_BATCH):
+        end = start + _UPSERT_BATCH
+        collection.upsert(
+            ids=ids[start:end],
+            embeddings=embeddings[start:end],
+            documents=texts[start:end],
+            metadatas=metadatas[start:end],
+        )
 
+    invalidate_bm25_cache(collection_name)
     return collection.count()
+
+
+def collection_exists(collection_name: str) -> bool:
+    """Returns True if a ChromaDB collection exists and has at least one vector."""
+    client = get_chroma_client()
+    try:
+        collection = client.get_collection(collection_name)
+        return collection.count() > 0
+    except Exception:
+        return False
 
 
 def delete_collection(collection_name: str) -> bool:
     """Deletes a ChromaDB collection. Returns True on success."""
     client = get_chroma_client()
+    invalidate_bm25_cache(collection_name)
     try:
         client.delete_collection(name=collection_name)
         return True
@@ -213,8 +234,9 @@ def query_collection(
 
 def get_all_chunks(collection_name: str) -> list[dict]:
     """
-    Retrieves all chunks from a collection (used for full-text analysis and
-    summarisation).  Returns an empty list if the collection does not exist.
+    Retrieves all chunks from a collection (used for full-text analysis,
+    summarisation, and BM25 index building). Returns an empty list if the
+    collection does not exist.
     """
     client = get_chroma_client()
     try:
@@ -226,14 +248,73 @@ def get_all_chunks(collection_name: str) -> list[dict]:
     chunks = []
     if data and data.get("documents"):
         for i, doc_text in enumerate(data["documents"]):
-            page_num = (
-                data["metadatas"][i].get("page_number", 1)
-                if data.get("metadatas")
-                else 1
-            )
+            meta = data["metadatas"][i] if data.get("metadatas") else {}
             chunks.append({
-                "chunk_id":   data["ids"][i],
-                "text":       doc_text,
-                "page_number": page_num,
+                "chunk_id": data["ids"][i],
+                "text": doc_text,
+                "page_number": meta.get("page_number", 1),
+                "chunk_index": meta.get("chunk_index", i),
             })
     return chunks
+
+
+def query_collection_hybrid(
+    collection_name: str,
+    query_embedding: list[float],
+    query_text: str = "",
+    top_k: int = 6,
+    n_candidates: int = 20,
+    max_distance: float = 0.85,
+    rrf_k: int = 60,
+    dense_weight: float = 1.0,
+    bm25_weight: float = 1.0,
+) -> list[dict]:
+    """
+    Hybrid Retrieval: Dense ChromaDB cosine similarity + Okapi BM25 lexical
+    search fused with Reciprocal Rank Fusion (RRF).
+
+    Falls back gracefully to dense-only results when `query_text` is empty.
+    """
+    dense_results = query_collection(
+        collection_name=collection_name,
+        query_embedding=query_embedding,
+        query_text=query_text,
+        top_k=n_candidates,
+        n_candidates=n_candidates,
+        max_distance=max_distance,
+    )
+
+    if not query_text or not query_text.strip():
+        return dense_results[:top_k]
+
+    client = get_chroma_client()
+    try:
+        collection = client.get_collection(collection_name)
+        chunk_count = collection.count()
+    except Exception:
+        return dense_results[:top_k]
+
+    if chunk_count == 0:
+        return []
+
+    bm25_index = get_cached_bm25_index(collection_name, chunk_count)
+    if bm25_index is None:
+        all_chunks = get_all_chunks(collection_name)
+        bm25_index = get_or_build_bm25_index(collection_name, all_chunks, chunk_count)
+
+    bm25_results = bm25_index.search(query_text, top_k=n_candidates)
+
+    fused = reciprocal_rank_fusion(
+        dense_results=dense_results,
+        bm25_results=bm25_results,
+        rrf_k=rrf_k,
+        dense_weight=dense_weight,
+        bm25_weight=bm25_weight,
+        top_k=top_k,
+    )
+
+    logger.debug(
+        "[Hybrid RAG] collection=%s dense=%d bm25=%d fused=%d query=%r",
+        collection_name, len(dense_results), len(bm25_results), len(fused), query_text[:60],
+    )
+    return fused

@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { ChatProvider, useChat } from './context/ChatContext';
 import { VoiceProvider } from './context/VoiceContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { ChatArea } from './components/Chat/ChatArea';
 import { DocumentDrawer } from './components/DocumentDrawer/DocumentDrawer';
+import { DocumentSummaryModal } from './components/DocumentSummary/DocumentSummaryModal';
 import { SourceInspector } from './components/SourceInspector/SourceInspector';
 import { AuthModal } from './components/Auth/AuthModal';
 import { SettingsModal } from './components/Settings/SettingsModal';
@@ -16,12 +17,12 @@ import './styles/markdown.css';
 import './App.css';
 
 function MainApp() {
+  const { token } = useAuth();
   const {
     messages,
     documents,
     activeDocument,
     setActiveDocument,
-    sendMessage,
   } = useChat();
   const { addToast } = useToast();
 
@@ -29,6 +30,7 @@ function MainApp() {
   const [isDocDrawerOpen, setIsDocDrawerOpen] = useState(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
   const [activeCitation, setActiveCitation] = useState<CitationRef | null>(null);
+  const [summaryDoc, setSummaryDoc] = useState<Document | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -70,10 +72,9 @@ function MainApp() {
     addToast(`Viewing Source: Page ${citation.pageNumber}`, 'info');
   };
 
-  const handleOpenSummary = async (doc: Document) => {
+  const handleOpenSummary = (doc: Document) => {
     setActiveDocument(doc);
-    addToast(`Summarizing "${doc.filename}"...`, 'info');
-    await sendMessage(`Please summarize the key takeaways and main topics from the document "${doc.filename}".`);
+    setSummaryDoc(doc);
   };
 
   return (
@@ -118,6 +119,16 @@ function MainApp() {
         isOpen={isDocDrawerOpen}
         onClose={() => setIsDocDrawerOpen(false)}
       />
+
+      {/* Document Summary Modal (calls POST /documents/{id}/summarize) */}
+      {summaryDoc && token && (
+        <DocumentSummaryModal
+          token={token}
+          documentId={summaryDoc.id}
+          documentName={summaryDoc.filename}
+          onClose={() => setSummaryDoc(null)}
+        />
+      )}
 
       {/* Auth Modal */}
       <AuthModal

@@ -83,6 +83,11 @@ export const DocumentSummaryModal: React.FC<Props> = ({
                     {data.tokens_used} tokens
                   </span>
                 )}
+                {data.truncated && (
+                  <span className="summary-badge" title={`Analyzed ${data.chars_analyzed ?? 25000} of ${data.total_chars ?? '?'} characters`}>
+                    Partial summary (long PDF)
+                  </span>
+                )}
               </div>
               <div className="summary-markdown">
                 <ReactMarkdown

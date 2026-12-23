@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -13,6 +15,8 @@ from .llm.gemini_client import generate_reply
 
 
 from .limiter import limiter
+
+logger = logging.getLogger(__name__)
 
 import os
 import asyncio
@@ -45,11 +49,11 @@ custom_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=custom_origins if custom_origins else ["*"],
-    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?|https://.*\.vercel\.app|https://.*\.onrender\.com",
+    allow_origins=custom_origins,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$" if not custom_origins else None,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 @app.middleware("http")
@@ -73,24 +77,25 @@ async def health_check_db():
     try:
         client = get_pool()
         await asyncio.to_thread(lambda: client.table("conversations").select("id").limit(1).execute())
-        return {"db_status": "ok", "result": 1}
+        return {"db_status": "ok"}
     except Exception as e:
-        return {"db_status": "error", "error": str(e)}
+        logger.error("Database health check failed: %s", e)
+        return JSONResponse(status_code=503, content={"db_status": "error"})
 
 @app.get("/me")
 def read_current_user(user_id: str = Depends(get_current_user)):
     return {"user_id": user_id}
-    
-
 
 
 @app.get("/test-gemini")
-def test_gemini():
+@limiter.limit("5/minute")
+def test_gemini(request: Request, user_id: str = Depends(get_current_user)):
     try:
         reply, tokens = generate_reply("Say hello in one short sentence.")
         return {"reply": reply, "tokens_used": tokens}
     except Exception as e:
-        return {"error": str(e), "error_type": type(e).__name__}
+        logger.error("test-gemini failed: %s", e)
+        return JSONResponse(status_code=502, content={"error": "LLM provider request failed"})
 
 
 if __name__ == "__main__":
@@ -101,4 +106,4 @@ if __name__ == "__main__":
         port=8000,
         reload=True,
         reload_excludes=["chroma_db/*", ".chroma_db/*", "*.sqlite3"],
-    )
+    )
